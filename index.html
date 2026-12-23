@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="es-CO">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#175434">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ControlGanadero">
+  <meta name="description" content="PWA offline-first de control ganadero, inventario de hato, reproducción bovina (IA/IATF), manejo sanitario y respaldos en campo sin internet.">
+  <title>Control Ganadero — Hato y Reproducción Offline</title>
+
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+
+  <!-- Escudo temprano de captura global de errores: evita pantallas en blanco silenciosas -->
+  <script>
+    (function () {
+      'use strict';
+      var pendingErrors = [];
+
+      function renderErrorBanner(detailText) {
+        var banner = document.getElementById('global-error-banner');
+        var msgNode = document.getElementById('global-error-detail');
+        if (!banner || !msgNode) {
+          pendingErrors.push(detailText);
+          return;
+        }
+        var stamp = new Date().toLocaleTimeString('es-CO', { hour12: false });
+        msgNode.textContent = '[' + stamp + '] ' + detailText;
+        banner.hidden = false;
+      }
+
+      window.__cgReportError = function (errOrMsg, context) {
+        var text = '';
+        if (typeof errOrMsg === 'string') {
+          text = errOrMsg;
+        } else if (errOrMsg && errOrMsg.message) {
+          text = errOrMsg.message;
+        } else {
+          try {
+            text = JSON.stringify(errOrMsg);
+          } catch (_e) {
+            text = String(errOrMsg || 'Error inesperado');
+          }
+        }
+        if (context) {
+          text = context + ': ' + text;
+        }
+        console.error('[ControlGanadero Error]', text, errOrMsg);
+        renderErrorBanner(text);
+      };
+
+      window.addEventListener('error', function (event) {
+        var msg = event && event.message ? event.message : 'Fallo de ejecución en script';
+        var loc = event && event.filename ? (' (' + event.filename.split('/').pop() + ':' + (event.lineno || 0) + ')') : '';
+        window.__cgReportError(msg + loc);
+      });
+
+      window.addEventListener('unhandledrejection', function (event) {
+        var reason = event && event.reason ? event.reason : 'Promesa rechazada sin captura';
+        window.__cgReportError(reason, 'Operación asíncrona');
+      });
+
+      document.addEventListener('DOMContentLoaded', function () {
+        if (pendingErrors.length > 0) {
+          renderErrorBanner(pendingErrors[pendingErrors.length - 1]);
+          pendingErrors = [];
+        }
+        var dismissBtn = document.getElementById('btn-dismiss-error');
+        if (dismissBtn) {
+          dismissBtn.addEventListener('click', function () {
+            var banner = document.getElementById('global-error-banner');
+            if (banner) banner.hidden = true;
+          });
+        }
+        var reloadBtn = document.getElementById('btn-reload-app');
+        if (reloadBtn) {
+          reloadBtn.addEventListener('click', function () {
+            window.location.reload();
+          });
+        }
+      });
+    })();
+  </script>
+</head>
+<body>
+  <!-- Aviso global blindado de errores -->
+  <section id="global-error-banner" class="error-shield" role="alert" aria-live="assertive" hidden>
+    <div class="error-shield__inner">
+      <div class="error-shield__header">
+        <svg class="error-shield__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M12 3L2 20h20L12 3z" stroke-linejoin="round"/>
+          <path d="M12 9v5" stroke-linecap="round"/>
+          <circle cx="12" cy="17.2" r="1" fill="currentColor" stroke="none"/>
+        </svg>
+        <div>
+          <h2 class="error-shield__title">Aviso del sistema — Se detectó un inconveniente</h2>
+          <p id="global-error-detail" class="error-shield__msg">Detalle técnico pendiente.</p>
+        </div>
+      </div>
+      <div class="error-shield__actions">
+        <button type="button" id="btn-dismiss-error" class="btn btn--secondary">Ocultar aviso</button>
+        <button type="button" id="btn-reload-app" class="btn btn--danger">Recargar aplicación</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Barra superior fija -->
+  <header class="topbar">
+    <div class="topbar__inner">
+      <button
+        type="button"
+        id="btn-open-drawer"
+        class="topbar__menu-btn"
+        aria-label="Abrir menú completo de módulos"
+        aria-expanded="false"
+        aria-controls="nav-drawer"
+      >
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <line x1="3" y1="6" x2="21" y2="6"/>
+          <line x1="3" y1="12" x2="21" y2="12"/>
+          <line x1="3" y1="18" x2="21" y2="18"/>
+        </svg>
+        <span>Menú</span>
+      </button>
+
+      <div class="topbar__brand">
+        <span id="topbar-finca-name" class="topbar__app-name">Control Ganadero</span>
+        <span id="topbar-operador-meta" class="topbar__finca-meta">Fase 1 · Base offline activa</span>
+      </div>
+
+      <button
+        type="button"
+        id="connection-badge"
+        class="conn-badge"
+        aria-live="polite"
+        title="Ver estado de conexión y almacenamiento offline"
+      >
+        <span class="conn-badge__dot" aria-hidden="true"></span>
+        <span id="connection-text">Online</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Fondo oscuro del menú lateral -->
+  <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+  <!-- Menú lateral desplegable (Drawer) con acordeón de los 5 módulos -->
+  <aside id="nav-drawer" class="drawer" aria-label="Menú modular completo" aria-hidden="true">
+    <div class="drawer__header">
+      <div class="drawer__identity">
+        <img class="drawer__logo" src="./icons/icon.svg" alt="" width="40" height="40">
+        <div class="drawer__title-group">
+          <p id="drawer-finca-title" class="drawer__title">Control Ganadero</p>
+          <p id="drawer-operador-subtitle" class="drawer__subtitle">Sin finca configurada aún</p>
+        </div>
+      </div>
+      <button type="button" id="btn-close-drawer" class="drawer__close-btn" aria-label="Cerrar menú lateral">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <line x1="6" y1="6" x2="18" y2="18"/>
+          <line x1="18" y1="6" x2="6" y2="18"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="drawer__body">
+      <!-- 1. Inicio (Corral hoy) -->
+      <div class="accordion-group is-expanded" data-accordion-module="inicio">
+        <button type="button" id="acc-btn-inicio" class="accordion-trigger" aria-expanded="true" aria-controls="acc-panel-inicio">
+          <span class="accordion-trigger__left">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 10.5L12 3l9 7.5"/>
+              <path d="M5 9.5V20h14V9.5"/>
+              <path d="M9 20v-6h6v6"/>
+            </svg>
+            <span>Inicio (Corral hoy)</span>
+          </span>
+          <svg class="accordion-trigger__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div id="acc-panel-inicio" class="accordion-panel" role="region" aria-labelledby="acc-btn-inicio">
+          <button type="button" id="nav-inicio-alertas" class="drawer-sublink" data-view="inicio-alertas">
+            <span>Alertas del día</span>
+            <span class="drawer-sublink__tag">Fase 5</span>
+          </button>
+          <button type="button" id="nav-inicio-partos" class="drawer-sublink" data-view="inicio-partos">
+            <span>Próximos partos</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+          <button type="button" id="nav-inicio-iatf" class="drawer-sublink" data-view="inicio-iatf">
+            <span>Tareas IATF</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+          <button type="button" id="nav-inicio-retiros" class="drawer-sublink" data-view="inicio-retiros">
+            <span>Retiros sanitarios</span>
+            <span class="drawer-sublink__tag">Fase 4</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. Hato (Inventario) -->
+      <div class="accordion-group" data-accordion-module="hato">
+        <button type="button" id="acc-btn-hato" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-hato">
+          <span class="accordion-trigger__left">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7c-1.5-1.5-1.5-3.5 0-4.5 1 1.5 2.5 2.5 4.5 3h7c2-.5 3.5-1.5 4.5-3 1.5 1 1.5 3 0 4.5"/>
+              <path d="M6 7h12l1.5 6.5L17 20H7l-2.5-6.5L6 7z"/>
+              <circle cx="9.5" cy="12" r="1" fill="currentColor"/>
+              <circle cx="14.5" cy="12" r="1" fill="currentColor"/>
+              <path d="M9.5 16.5h5"/>
+            </svg>
+            <span>Hato (Inventario)</span>
+          </span>
+          <svg class="accordion-trigger__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div id="acc-panel-hato" class="accordion-panel" role="region" aria-labelledby="acc-btn-hato">
+          <button type="button" id="nav-hato-lista" class="drawer-sublink" data-view="hato-lista">
+            <span>Lista y buscador</span>
+            <span class="drawer-sublink__tag">Fase 2</span>
+          </button>
+          <button type="button" id="nav-hato-nuevo" class="drawer-sublink" data-view="hato-nuevo">
+            <span>Nuevo animal</span>
+            <span class="drawer-sublink__tag">Fase 2</span>
+          </button>
+          <button type="button" id="nav-hato-bajas" class="drawer-sublink" data-view="hato-bajas">
+            <span>Bajas/Ventas</span>
+            <span class="drawer-sublink__tag">Fase 2</span>
+          </button>
+          <button type="button" id="nav-hato-lotes" class="drawer-sublink" data-view="hato-lotes">
+            <span>Grupos y lotes</span>
+            <span class="drawer-sublink__tag">Fase 2</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. Reproducción e IA -->
+      <div class="accordion-group" data-accordion-module="repro">
+        <button type="button" id="acc-btn-repro" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-repro">
+          <span class="accordion-trigger__left">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="10" r="6"/>
+              <path d="M12 16v6"/>
+              <path d="M9 19h6"/>
+            </svg>
+            <span>Reproducción e IA</span>
+          </span>
+          <svg class="accordion-trigger__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div id="acc-panel-repro" class="accordion-panel" role="region" aria-labelledby="acc-btn-repro">
+          <button type="button" id="nav-repro-celos" class="drawer-sublink" data-view="repro-celos">
+            <span>Celos (Regla AM/PM)</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+          <button type="button" id="nav-repro-iatf" class="drawer-sublink" data-view="repro-iatf">
+            <span>Protocolos IATF</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+          <button type="button" id="nav-repro-termo" class="drawer-sublink" data-view="repro-termo">
+            <span>Termo y pajillas</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+          <button type="button" id="nav-repro-palpaciones" class="drawer-sublink" data-view="repro-palpaciones">
+            <span>Palpaciones y repaso con toro</span>
+            <span class="drawer-sublink__tag">Fase 3</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. Manejo y Sanidad -->
+      <div class="accordion-group" data-accordion-module="manejo">
+        <button type="button" id="acc-btn-manejo" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-manejo">
+          <span class="accordion-trigger__left">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="15" rx="2"/>
+              <path d="M12 9v7"/>
+              <path d="M8.5 12.5h7"/>
+            </svg>
+            <span>Manejo y Sanidad</span>
+          </span>
+          <svg class="accordion-trigger__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div id="acc-panel-manejo" class="accordion-panel" role="region" aria-labelledby="acc-btn-manejo">
+          <button type="button" id="nav-manejo-pesajes" class="drawer-sublink" data-view="manejo-pesajes">
+            <span>Pesajes y GDP</span>
+            <span class="drawer-sublink__tag">Fase 4</span>
+          </button>
+          <button type="button" id="nav-manejo-lotes" class="drawer-sublink" data-view="manejo-lotes">
+            <span>Eventos por lote</span>
+            <span class="drawer-sublink__tag">Fase 4</span>
+          </button>
+          <button type="button" id="nav-manejo-calendario" class="drawer-sublink" data-view="manejo-calendario">
+            <span>Calendario sanitario</span>
+            <span class="drawer-sublink__tag">Fase 4</span>
+          </button>
+          <button type="button" id="nav-manejo-potreros" class="drawer-sublink" data-view="manejo-potreros">
+            <span>Rotación de potreros</span>
+            <span class="drawer-sublink__tag">Fase 4</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 5. Reportes y Datos -->
+      <div class="accordion-group is-expanded" data-accordion-module="reportes">
+        <button type="button" id="acc-btn-reportes" class="accordion-trigger" aria-expanded="true" aria-controls="acc-panel-reportes">
+          <span class="accordion-trigger__left">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="8" ry="3"/>
+              <path d="M4 5v7c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+              <path d="M4 12v7c0 1.66 3.58 3 8 3s8-1.34 8-3v-7"/>
+            </svg>
+            <span>Reportes y Datos</span>
+          </span>
+          <svg class="accordion-trigger__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+        <div id="acc-panel-reportes" class="accordion-panel" role="region" aria-labelledby="acc-btn-reportes">
+          <button type="button" id="nav-reportes-ica" class="drawer-sublink" data-view="reportes-ica">
+            <span>Resumen censo ICA</span>
+            <span class="drawer-sublink__tag">Fase 5</span>
+          </button>
+          <button type="button" id="nav-reportes-prenez" class="drawer-sublink" data-view="reportes-prenez">
+            <span>Estadísticas de preñez</span>
+            <span class="drawer-sublink__tag">Fase 5</span>
+          </button>
+          <button type="button" id="nav-reportes-copias" class="drawer-sublink" data-view="reportes-copias">
+            <span>Copias de seguridad</span>
+            <span class="drawer-sublink__tag">Activo</span>
+          </button>
+          <button type="button" id="nav-reportes-fusionar" class="drawer-sublink" data-view="reportes-fusionar">
+            <span>Fusionar 2º teléfono</span>
+            <span class="drawer-sublink__tag">Activo</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="drawer__footer">
+      <span id="drawer-sw-status">Verificando caché offline…</span>
+      <span>ControlGanaderoDB v1</span>
+    </div>
+  </aside>
+
+  <!-- Área principal de vistas dinámicas sin recarga -->
+  <main id="app-main" class="main-container">
+    <nav id="module-subnav" class="subnav-strip" aria-label="Subsecciones del módulo actual"></nav>
+    <section id="view-outlet" aria-live="polite">
+      <div class="field-card">
+        <h1 class="view-header__title">Iniciando Control Ganadero…</h1>
+        <p class="view-header__desc">Preparando base de datos local ControlGanaderoDB (v1) para trabajo sin internet.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Barra de navegación inferior fija con 4 accesos obligatorios -->
+  <nav id="bottom-nav" class="bottom-nav" aria-label="Accesos principales de campo">
+    <div class="bottom-nav__inner">
+      <button type="button" id="tab-inicio" class="bottom-nav__btn" data-bottom-module="inicio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5 9.5V20h14V9.5"/>
+          <path d="M9 20v-6h6v6"/>
+        </svg>
+        <span>Inicio</span>
+      </button>
+
+      <button type="button" id="tab-hato" class="bottom-nav__btn" data-bottom-module="hato">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 7c-1.5-1.5-1.5-3.5 0-4.5 1 1.5 2.5 2.5 4.5 3h7c2-.5 3.5-1.5 4.5-3 1.5 1 1.5 3 0 4.5"/>
+          <path d="M6 7h12l1.5 6.5L17 20H7l-2.5-6.5L6 7z"/>
+          <circle cx="9.5" cy="12" r="1" fill="currentColor"/>
+          <circle cx="14.5" cy="12" r="1" fill="currentColor"/>
+        </svg>
+        <span>Hato</span>
+      </button>
+
+      <button type="button" id="tab-repro" class="bottom-nav__btn" data-bottom-module="repro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="10" r="6"/>
+          <path d="M12 16v6"/>
+          <path d="M9 19h6"/>
+        </svg>
+        <span>Reproducción</span>
+      </button>
+
+      <button type="button" id="tab-manejo" class="bottom-nav__btn" data-bottom-module="manejo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="15" rx="2"/>
+          <path d="M12 9v7"/>
+          <path d="M8.5 12.5h7"/>
+        </svg>
+        <span>Manejo</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Toast informativo de campo -->
+  <div id="field-toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Scripts estáticos estrictamente relativos -->
+  <script src="./db.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./db.js')"></script>
+  <script src="./app.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./app.js')"></script>
+</body>
+</html>

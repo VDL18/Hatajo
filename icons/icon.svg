@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Control Ganadero">
+  <rect width="512" height="512" rx="108" fill="#1B5E3A"/>
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="none" stroke="#C98A3A" stroke-width="10" stroke-opacity="0.55"/>
+  <!-- Cuernos sobrios -->
+  <path d="M128 176C96 150 88 106 112 78C118 112 142 136 178 148Z" fill="#F6F5F0"/>
+  <path d="M384 176C416 150 424 106 400 78C394 112 370 136 334 148Z" fill="#F6F5F0"/>
+  <!-- Orejas -->
+  <path d="M150 198L84 220C74 224 72 238 80 246L134 268Z" fill="#E5E2D7"/>
+  <path d="M362 198L428 220C438 224 440 238 432 246L378 268Z" fill="#E5E2D7"/>
+  <!-- Chapeta de identificación ganadera en oreja derecha del animal -->
+  <rect x="392" y="236" width="38" height="48" rx="8" fill="#D4882A" stroke="#141A14" stroke-width="6"/>
+  <circle cx="411" cy="248" r="4" fill="#141A14"/>
+  <!-- Cabeza bovina geométrica de alto contraste -->
+  <path d="M168 150H344L374 246L338 386C333 406 315 420 294 420H218C197 420 179 406 174 386L138 246Z" fill="#F6F5F0"/>
+  <!-- Morrillo / frente tierra -->
+  <path d="M188 150H324L310 212H202Z" fill="#D9D3C1"/>
+  <!-- Ojos -->
+  <circle cx="196" cy="252" r="14" fill="#141A14"/>
+  <circle cx="316" cy="252" r="14" fill="#141A14"/>
+  <!-- Morro / ollares -->
+  <rect x="192" y="328" width="128" height="72" rx="34" fill="#C98A3A"/>
+  <ellipse cx="226" cy="364" rx="12" ry="17" fill="#141A14"/>
+  <ellipse cx="286" cy="364" rx="12" ry="17" fill="#141A14"/>
+</svg>

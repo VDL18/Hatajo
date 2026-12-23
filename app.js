@@ -1,0 +1,1189 @@
+/**
+ * Control Ganadero — Aplicación Principal (Fase 1)
+ * Arquitectura modular, navegación de campo, estado offline, configuración y motor UI de respaldos/fusión.
+ * Cero dependencias externas · ES6+ estándar · Rutas estrictamente relativas
+ */
+(function () {
+  'use strict';
+
+  const DB = window.CG_DB;
+  if (!DB) {
+    throw new Error('El módulo de base de datos (CG_DB) no está disponible.');
+  }
+
+  /**
+   * Catálogo completo de los 5 módulos y sus 20 vistas.
+   */
+  const MODULES = Object.freeze({
+    inicio: {
+      id: 'inicio',
+      label: 'Inicio (Corral hoy)',
+      shortLabel: 'Inicio',
+      defaultView: 'inicio-alertas',
+      views: ['inicio-alertas', 'inicio-partos', 'inicio-iatf', 'inicio-retiros']
+    },
+    hato: {
+      id: 'hato',
+      label: 'Hato (Inventario)',
+      shortLabel: 'Hato',
+      defaultView: 'hato-lista',
+      views: ['hato-lista', 'hato-nuevo', 'hato-bajas', 'hato-lotes']
+    },
+    repro: {
+      id: 'repro',
+      label: 'Reproducción e IA',
+      shortLabel: 'Reproducción',
+      defaultView: 'repro-celos',
+      views: ['repro-celos', 'repro-iatf', 'repro-termo', 'repro-palpaciones']
+    },
+    manejo: {
+      id: 'manejo',
+      label: 'Manejo y Sanidad',
+      shortLabel: 'Manejo',
+      defaultView: 'manejo-pesajes',
+      views: ['manejo-pesajes', 'manejo-lotes', 'manejo-calendario', 'manejo-potreros']
+    },
+    reportes: {
+      id: 'reportes',
+      label: 'Reportes y Datos',
+      shortLabel: 'Reportes',
+      defaultView: 'reportes-copias',
+      views: ['reportes-ica', 'reportes-prenez', 'reportes-copias', 'reportes-fusionar']
+    }
+  });
+
+  const VIEWS = Object.freeze({
+    // 1. Inicio (Corral hoy)
+    'inicio-alertas': {
+      module: 'inicio',
+      title: 'Alertas del día',
+      shortTitle: 'Alertas del día',
+      phase: 5,
+      stores: ['animales', 'reproduccion', 'manejo_sanidad'],
+      summary: 'Tablero consolidado de prioridades diarias en manga y corral a partir de eventos reproductivos y sanitarios.'
+    },
+    'inicio-partos': {
+      module: 'inicio',
+      title: 'Próximos partos',
+      shortTitle: 'Próximos partos',
+      phase: 3,
+      stores: ['reproduccion', 'animales'],
+      summary: 'Proyección automática de fechas probables de parto según diagnósticos de preñez e inseminaciones confirmadas.'
+    },
+    'inicio-iatf': {
+      module: 'inicio',
+      title: 'Tareas IATF',
+      shortTitle: 'Tareas IATF',
+      phase: 3,
+      stores: ['reproduccion'],
+      summary: 'Cronograma diario de implantes, retiro de dispositivos, hormonas e inseminación a tiempo fijo.'
+    },
+    'inicio-retiros': {
+      module: 'inicio',
+      title: 'Retiros sanitarios',
+      shortTitle: 'Retiros sanitarios',
+      phase: 4,
+      stores: ['manejo_sanidad'],
+      summary: 'Control activo de días de retiro en leche y carne por tratamientos veterinarios vigentes.'
+    },
+
+    // 2. Hato (Inventario)
+    'hato-lista': {
+      module: 'hato',
+      title: 'Lista y buscador',
+      shortTitle: 'Lista y buscador',
+      phase: 2,
+      stores: ['animales'],
+      summary: 'Consulta instantánea por chapeta, nombre, estado productivo o lote con búsqueda 100% local.'
+    },
+    'hato-nuevo': {
+      module: 'hato',
+      title: 'Nuevo animal',
+      shortTitle: 'Nuevo animal',
+      phase: 2,
+      stores: ['animales', 'fotos'],
+      summary: 'Alta individual de bovinos con chapeta, categoría, genealogía y fotografía separada del respaldo liviano.'
+    },
+    'hato-bajas': {
+      module: 'hato',
+      title: 'Bajas/Ventas',
+      shortTitle: 'Bajas/Ventas',
+      phase: 2,
+      stores: ['animales'],
+      summary: 'Registro trazable de salidas por venta, descarte o mortalidad conservando historial mediante borrado lógico.'
+    },
+    'hato-lotes': {
+      module: 'hato',
+      title: 'Grupos y lotes',
+      shortTitle: 'Grupos y lotes',
+      phase: 2,
+      stores: ['animales'],
+      summary: 'Clasificación y movimiento rápido de animales entre lotes productivos y reproductivos.'
+    },
+
+    // 3. Reproducción e IA
+    'repro-celos': {
+      module: 'repro',
+      title: 'Celos (Regla AM/PM)',
+      shortTitle: 'Celos (AM/PM)',
+      phase: 3,
+      stores: ['reproduccion', 'termo_semen'],
+      summary: 'Detección de celo matutino o vespertino y ventana óptima de servicio bajo regla AM/PM.'
+    },
+    'repro-iatf': {
+      module: 'repro',
+      title: 'Protocolos IATF',
+      shortTitle: 'Protocolos IATF',
+      phase: 3,
+      stores: ['reproduccion', 'termo_semen'],
+      summary: 'Programación por lotes de sincronización hormonal e inseminación artificial a tiempo fijo.'
+    },
+    'repro-termo': {
+      module: 'repro',
+      title: 'Termo y pajillas',
+      shortTitle: 'Termo y pajillas',
+      phase: 3,
+      stores: ['termo_semen'],
+      summary: 'Inventario por canastilla, toro, raza y descuento automático de dosis utilizadas en campo.'
+    },
+    'repro-palpaciones': {
+      module: 'repro',
+      title: 'Palpaciones y repaso con toro',
+      shortTitle: 'Palpaciones y toro',
+      phase: 3,
+      stores: ['reproduccion', 'animales'],
+      summary: 'Diagnóstico reproductivo, confirmación de preñez, días abiertos y asignación de toro de repaso.'
+    },
+
+    // 4. Manejo y Sanidad
+    'manejo-pesajes': {
+      module: 'manejo',
+      title: 'Pesajes y GDP',
+      shortTitle: 'Pesajes y GDP',
+      phase: 4,
+      stores: ['pesajes', 'animales'],
+      summary: 'Captura rápida en báscula y cálculo automático de ganancia diaria de peso (GDP).'
+    },
+    'manejo-lotes': {
+      module: 'manejo',
+      title: 'Eventos por lote',
+      shortTitle: 'Eventos por lote',
+      phase: 4,
+      stores: ['manejo_sanidad', 'animales'],
+      summary: 'Aplicación masiva de vermífugos, vitaminas, baños o vacunaciones a un lote completo.'
+    },
+    'manejo-calendario': {
+      module: 'manejo',
+      title: 'Calendario sanitario',
+      shortTitle: 'Calendario sanitario',
+      phase: 4,
+      stores: ['manejo_sanidad'],
+      summary: 'Ciclos oficiales de vacunación, controles parasitarios y recordatorios preventivos del hato.'
+    },
+    'manejo-potreros': {
+      module: 'manejo',
+      title: 'Rotación de potreros',
+      shortTitle: 'Rotación potreros',
+      phase: 4,
+      stores: ['potreros', 'animales'],
+      summary: 'Control de aforo, días de ocupación, días de descanso y rotación de lotes por potrero.'
+    },
+
+    // 5. Reportes y Datos
+    'reportes-ica': {
+      module: 'reportes',
+      title: 'Resumen censo ICA',
+      shortTitle: 'Censo ICA',
+      phase: 5,
+      stores: ['animales'],
+      summary: 'Consolidado por rangos etarios y sexo para trámites sanitarios y ciclos de vacunación ICA.'
+    },
+    'reportes-prenez': {
+      module: 'reportes',
+      title: 'Estadísticas de preñez',
+      shortTitle: 'Estadísticas preñez',
+      phase: 5,
+      stores: ['reproduccion', 'animales', 'termo_semen'],
+      summary: 'Tasas de concepción por toro, inseminador, protocolo IATF y eficiencia reproductiva global.'
+    },
+    'reportes-copias': {
+      module: 'reportes',
+      title: 'Copias de seguridad',
+      shortTitle: 'Copias seguridad',
+      phase: 1,
+      functional: true
+    },
+    'reportes-fusionar': {
+      module: 'reportes',
+      title: 'Fusionar 2º teléfono',
+      shortTitle: 'Fusionar 2º tel.',
+      phase: 1,
+      functional: true
+    }
+  });
+
+  const state = {
+    currentView: 'inicio-alertas',
+    lastViewByModule: {
+      inicio: 'inicio-alertas',
+      hato: 'hato-lista',
+      repro: 'repro-celos',
+      manejo: 'manejo-pesajes',
+      reportes: 'reportes-copias'
+    },
+    fincaNombre: '',
+    operadorNombre: '',
+    configUpdatedAt: '',
+    dbStats: {},
+    swReady: false,
+    swVersion: '',
+    lastMergeSummary: null,
+    lastMergeError: '',
+    lastExportNotice: '',
+    lastFincaNotice: ''
+  };
+
+  let toastTimer = null;
+
+  /* ========================================================================
+     Utilidades seguras
+     ======================================================================== */
+
+  function escapeHTML(value) {
+    const str = String(value === null || typeof value === 'undefined' ? '' : value);
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatDateTimeLocal(isoString) {
+    if (!isoString) return 'Sin registro previo';
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return String(isoString);
+    return d.toLocaleString('es-CO', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    });
+  }
+
+  function slugifyFileName(text) {
+    const clean = String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return clean || 'finca';
+  }
+
+  function readFileAsText(file) {
+    if (file && typeof file.text === 'function') {
+      return file.text();
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('No fue posible leer el archivo seleccionado.'));
+      reader.readAsText(file, 'UTF-8');
+    });
+  }
+
+  function showToast(message, durationMs = 3600) {
+    const toast = document.getElementById('field-toast');
+    if (!toast) return;
+    toast.textContent = message;
+    toast.hidden = false;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+    }
+    toastTimer = setTimeout(() => {
+      toast.hidden = true;
+    }, durationMs);
+  }
+
+  function reportError(err, context) {
+    if (typeof window.__cgReportError === 'function') {
+      window.__cgReportError(err, context);
+    } else {
+      console.error(context, err);
+    }
+  }
+
+  /* ========================================================================
+     Sincronización de cabecera con Datos de la Finca
+     ======================================================================== */
+
+  async function refreshFarmIdentityAndStats() {
+    const [fincaEntry, operadorEntry, stats] = await Promise.all([
+      DB.getById('config', 'finca_nombre'),
+      DB.getById('config', 'operador_nombre'),
+      DB.getDatabaseStats()
+    ]);
+
+    state.fincaNombre = fincaEntry && typeof fincaEntry.valor === 'string' ? fincaEntry.valor : '';
+    state.operadorNombre = operadorEntry && typeof operadorEntry.valor === 'string' ? operadorEntry.valor : '';
+
+    const t1 = fincaEntry && fincaEntry.updated_at ? Date.parse(fincaEntry.updated_at) : 0;
+    const t2 = operadorEntry && operadorEntry.updated_at ? Date.parse(operadorEntry.updated_at) : 0;
+    if (t1 > 0 || t2 > 0) {
+      state.configUpdatedAt = t1 >= t2 ? fincaEntry.updated_at : operadorEntry.updated_at;
+    } else {
+      state.configUpdatedAt = '';
+    }
+
+    state.dbStats = stats || {};
+    updateHeaderIdentityDOM();
+  }
+
+  function updateHeaderIdentityDOM() {
+    const topFinca = document.getElementById('topbar-finca-name');
+    const topMeta = document.getElementById('topbar-operador-meta');
+    const drawerFinca = document.getElementById('drawer-finca-title');
+    const drawerOperador = document.getElementById('drawer-operador-subtitle');
+
+    const displayFinca = state.fincaNombre.trim() || 'Control Ganadero';
+    const displayOperador = state.operadorNombre.trim()
+      ? `Operador: ${state.operadorNombre.trim()}`
+      : 'Fase 1 · Datos locales activos';
+
+    if (topFinca) topFinca.textContent = displayFinca;
+    if (topMeta) topMeta.textContent = displayOperador;
+    if (drawerFinca) drawerFinca.textContent = displayFinca;
+    if (drawerOperador) {
+      drawerOperador.textContent = state.operadorNombre.trim()
+        ? `Operador: ${state.operadorNombre.trim()}`
+        : 'Configure su finca en Reportes y Datos';
+    }
+  }
+
+  /* ========================================================================
+     Estado de Conexión y Service Worker (PWA Offline Real)
+     ======================================================================== */
+
+  function updateConnectionIndicator() {
+    const badge = document.getElementById('connection-badge');
+    const text = document.getElementById('connection-text');
+    const drawerSw = document.getElementById('drawer-sw-status');
+    const isOnline = navigator.onLine !== false;
+
+    if (badge && text) {
+      if (isOnline) {
+        badge.classList.remove('conn-badge--offline');
+        text.textContent = 'Online';
+      } else {
+        badge.classList.add('conn-badge--offline');
+        text.textContent = 'Modo offline listo';
+      }
+    }
+
+    if (drawerSw) {
+      if (state.swReady) {
+        drawerSw.textContent = 'Modo offline listo ✓';
+      } else if (!isOnline) {
+        drawerSw.textContent = 'Sin señal · Modo local activo';
+      } else {
+        drawerSw.textContent = 'Caché local verificada';
+      }
+    }
+  }
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) {
+      return;
+    }
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && (event.data.type === 'SW_ACTIVATED' || event.data.type === 'SW_STATUS')) {
+        state.swReady = true;
+        state.swVersion = event.data.version || '';
+        updateConnectionIndicator();
+      }
+    });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './' })
+        .then((registration) => {
+          if (registration.active) {
+            state.swReady = true;
+            registration.active.postMessage({ type: 'PING_SW' });
+          }
+          registration.addEventListener('updatefound', () => {
+            const installing = registration.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'activated' || installing.state === 'installed') {
+                state.swReady = true;
+                updateConnectionIndicator();
+              }
+            });
+          });
+          return navigator.serviceWorker.ready;
+        })
+        .then((readyReg) => {
+          state.swReady = true;
+          if (readyReg && readyReg.active) {
+            readyReg.active.postMessage({ type: 'PING_SW' });
+          }
+          updateConnectionIndicator();
+        })
+        .catch((err) => {
+          // En protocolos file:// el SW no aplica, pero no debe bloquear el uso de la interfaz
+          console.warn('Service Worker no registrado en este protocolo:', err);
+        });
+    });
+  }
+
+  /* ========================================================================
+     Menú Lateral (Drawer) y Acordeón de 5 Módulos
+     ======================================================================== */
+
+  function openDrawer() {
+    const drawer = document.getElementById('nav-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+    const openBtn = document.getElementById('btn-open-drawer');
+    if (!drawer || !backdrop) return;
+
+    // Expandir automáticamente el módulo de la vista activa
+    const activeViewDef = VIEWS[state.currentView];
+    if (activeViewDef) {
+      expandAccordionModule(activeViewDef.module, true);
+    }
+
+    drawer.classList.add('is-open');
+    drawer.setAttribute('aria-hidden', 'false');
+    backdrop.classList.add('is-visible');
+    document.body.classList.add('drawer-open');
+    if (openBtn) openBtn.setAttribute('aria-expanded', 'true');
+
+    const closeBtn = document.getElementById('btn-close-drawer');
+    if (closeBtn) closeBtn.focus();
+  }
+
+  function closeDrawer(restoreFocus = false) {
+    const drawer = document.getElementById('nav-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+    const openBtn = document.getElementById('btn-open-drawer');
+    if (!drawer || !backdrop) return;
+
+    if (!drawer.classList.contains('is-open')) return;
+
+    drawer.classList.remove('is-open');
+    drawer.setAttribute('aria-hidden', 'true');
+    backdrop.classList.remove('is-visible');
+    document.body.classList.remove('drawer-open');
+    if (openBtn) {
+      openBtn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) openBtn.focus();
+    }
+  }
+
+  function expandAccordionModule(moduleId, forceExpandOnly = false) {
+    const group = document.querySelector(`.accordion-group[data-accordion-module="${moduleId}"]`);
+    if (!group) return;
+    const trigger = group.querySelector('.accordion-trigger');
+    const currentlyExpanded = group.classList.contains('is-expanded');
+
+    if (forceExpandOnly) {
+      group.classList.add('is-expanded');
+      if (trigger) trigger.setAttribute('aria-expanded', 'true');
+      return;
+    }
+
+    if (currentlyExpanded) {
+      group.classList.remove('is-expanded');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    } else {
+      group.classList.add('is-expanded');
+      if (trigger) trigger.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  /* ========================================================================
+     Renderizado de Vistas (Fase 1 Funcional + Vistas Limpias "Módulo listo para Fase X")
+     ======================================================================== */
+
+  function renderSubnavStrip(moduleId) {
+    const strip = document.getElementById('module-subnav');
+    if (!strip) return;
+    const mod = MODULES[moduleId];
+    if (!mod) {
+      strip.innerHTML = '';
+      return;
+    }
+
+    strip.innerHTML = mod.views
+      .map((vId) => {
+        const v = VIEWS[vId];
+        const isActive = vId === state.currentView;
+        return `<button type="button" id="pill-${escapeHTML(vId)}" class="subnav-pill${isActive ? ' is-active' : ''}" data-view="${escapeHTML(vId)}" aria-current="${isActive ? 'page' : 'false'}">${escapeHTML(v.shortTitle)}</button>`;
+      })
+      .join('');
+  }
+
+  function renderStoreStatsGrid() {
+    return `
+      <div class="store-grid">
+        ${DB.ALL_STORES.map((storeName) => {
+          const stat = state.dbStats[storeName] || { active: 0, deleted: 0, total: 0 };
+          const label = storeName === 'fotos' ? 'fotos (excl.)' : storeName;
+          return `
+            <div class="store-chip">
+              <span class="store-chip__name">${escapeHTML(label)}</span>
+              <span class="store-chip__count" title="Registros activos: ${stat.active} | Borrados lógicos: ${stat.deleted}">${stat.active}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderFarmConfigCard() {
+    const hasSavedValues = Boolean(state.fincaNombre.trim() || state.operadorNombre.trim());
+    return `
+      <article class="field-card field-card--highlight">
+        <div class="field-card__header">
+          <div>
+            <h2 class="field-card__title">Datos de la finca</h2>
+            <p class="field-card__subtitle">Se almacenan localmente en el store <code>config</code> de IndexedDB y persisten sin internet.</p>
+          </div>
+          <span class="phase-badge phase-badge--active">Fase 1 Activo</span>
+        </div>
+
+        <form id="form-datos-finca" novalidate>
+          <div class="form-grid form-grid--two">
+            <div class="form-field">
+              <label class="form-label" for="input-finca-nombre">Nombre de la finca</label>
+              <input
+                type="text"
+                id="input-finca-nombre"
+                name="finca_nombre"
+                class="form-input"
+                maxlength="90"
+                autocomplete="organization"
+                placeholder="Ej. Hacienda La Esperanza"
+                value="${escapeHTML(state.fincaNombre)}"
+              >
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="input-operador-nombre">Nombre del operador / encargado</label>
+              <input
+                type="text"
+                id="input-operador-nombre"
+                name="operador_nombre"
+                class="form-input"
+                maxlength="90"
+                autocomplete="name"
+                placeholder="Ej. Juan Carlos Gómez"
+                value="${escapeHTML(state.operadorNombre)}"
+              >
+            </div>
+          </div>
+
+          <p class="form-hint" style="margin-top: 8px;">
+            ${hasSavedValues && state.configUpdatedAt
+              ? `Última actualización guardada en dispositivo: <strong>${escapeHTML(formatDateTimeLocal(state.configUpdatedAt))}</strong>`
+              : 'Aún no se han registrado datos de la finca en este teléfono.'}
+          </p>
+
+          <div class="btn-row">
+            <button type="submit" id="btn-guardar-finca" class="btn btn--primary">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+                <polyline points="17 21 17 13 7 13 7 21"/>
+                <polyline points="7 3 7 8 15 8"/>
+              </svg>
+              <span>Guardar datos de la finca</span>
+            </button>
+          </div>
+        </form>
+
+        ${state.lastFincaNotice
+          ? `<div id="finca-save-banner" class="status-banner status-banner--ok" role="status">${escapeHTML(state.lastFincaNotice)}</div>`
+          : ''}
+      </article>
+    `;
+  }
+
+  function renderMergeSummaryBlock() {
+    if (state.lastMergeError) {
+      return `
+        <div id="merge-result-banner" class="status-banner status-banner--error" role="alert">
+          <strong>Importación rechazada sin modificar su base de datos:</strong><br>
+          ${escapeHTML(state.lastMergeError)}
+        </div>
+      `;
+    }
+
+    if (!state.lastMergeSummary) {
+      return '';
+    }
+
+    const s = state.lastMergeSummary;
+    const storeDetails = Object.keys(s.by_store || {})
+      .filter((name) => s.by_store[name].evaluated > 0)
+      .map((name) => {
+        const item = s.by_store[name];
+        return `<li class="spec-list__item">
+          <span class="spec-list__key">${escapeHTML(name)}</span>
+          <span class="spec-list__val">+${item.added} agregados · ↻ ${item.updated} actualizados · = ${item.skipped} omitidos</span>
+        </li>`;
+      })
+      .join('');
+
+    return `
+      <div id="merge-result-banner" class="status-banner status-banner--ok" role="status">
+        <div>
+          <strong>Fusión completada con éxito</strong>
+          <div style="font-size: 0.84rem; margin-top: 2px;">
+            Respaldo origen (${escapeHTML(formatDateTimeLocal(s.source_exported_at))}) · ${s.evaluated} registros evaluados
+          </div>
+        </div>
+
+        <div class="merge-metrics">
+          <div class="metric-box metric-box--added">
+            <span id="metric-added" class="metric-box__num">${s.added}</span>
+            <span class="metric-box__label">Agregados</span>
+          </div>
+          <div class="metric-box metric-box--updated">
+            <span id="metric-updated" class="metric-box__num">${s.updated}</span>
+            <span class="metric-box__label">Actualizados</span>
+          </div>
+          <div class="metric-box">
+            <span id="metric-skipped" class="metric-box__num">${s.skipped}</span>
+            <span class="metric-box__label">Omitidos (antiguos)</span>
+          </div>
+        </div>
+
+        ${storeDetails ? `<ul class="spec-list">${storeDetails}</ul>` : ''}
+      </div>
+    `;
+  }
+
+  function renderExportImportCard(mode) {
+    const isMergeFocused = mode === 'fusionar';
+    return `
+      <article class="field-card ${isMergeFocused ? 'field-card--highlight' : ''}">
+        <div class="field-card__header">
+          <div>
+            <h2 class="field-card__title">${isMergeFocused ? 'Sincronización y fusión entre dispositivos' : 'Respaldo liviano y restauración (.json)'}</h2>
+            <p class="field-card__subtitle">
+              ${isMergeFocused
+                ? 'Valida la estructura completa antes de escribir y conserva siempre el registro con fecha "updated_at" más reciente por "id" (o "clave" en config).'
+                : 'Exporta todos los almacenes de texto (excluyendo "fotos" para envío rápido por WhatsApp, Bluetooth o cable) o fusiona un respaldo existente.'}
+            </p>
+          </div>
+          <span class="phase-badge phase-badge--active">Esquema v${DB.SCHEMA_VERSION}</span>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" id="btn-exportar-respaldo" class="btn ${isMergeFocused ? 'btn--secondary' : 'btn--primary'}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Exportar respaldo (.json)</span>
+          </button>
+
+          <button type="button" id="btn-importar-fusionar" class="btn btn--earth">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <span>Importar y fusionar (.json)</span>
+          </button>
+
+          <input
+            type="file"
+            id="input-archivo-respaldo"
+            class="sr-only"
+            accept=".json,application/json"
+          >
+        </div>
+
+        ${state.lastExportNotice
+          ? `<div id="export-result-banner" class="status-banner status-banner--ok" role="status">${escapeHTML(state.lastExportNotice)}</div>`
+          : ''}
+
+        ${renderMergeSummaryBlock()}
+      </article>
+    `;
+  }
+
+  function renderCopiasView() {
+    return `
+      <header class="view-header">
+        <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
+        <h1 class="view-header__title">Copias de seguridad</h1>
+        <p class="view-header__desc">Configure los datos de la finca, verifique la persistencia sin conexión y gestione sus respaldos livianos JSON.</p>
+      </header>
+
+      ${renderFarmConfigCard()}
+      ${renderExportImportCard('copias')}
+
+      <article class="field-card">
+        <div class="field-card__header">
+          <div>
+            <h2 class="field-card__title">Estado de ControlGanaderoDB (v${DB.DB_VERSION})</h2>
+            <p class="field-card__subtitle">Los 8 object stores fijos e índices ya están creados para soportar todas las fases sin migraciones destructivas.</p>
+          </div>
+        </div>
+        ${renderStoreStatsGrid()}
+      </article>
+    `;
+  }
+
+  function renderFusionarView() {
+    return `
+      <header class="view-header">
+        <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
+        <h1 class="view-header__title">Fusionar 2º teléfono</h1>
+        <p class="view-header__desc">Una el trabajo de campo de dos teléfonos sin internet ni servidor central, sin duplicar animales ni eventos.</p>
+      </header>
+
+      ${renderExportImportCard('fusionar')}
+
+      <article class="field-card field-card--earth">
+        <h2 class="field-card__title">Procedimiento seguro en corral (sin internet)</h2>
+        <ul class="spec-list">
+          <li class="spec-list__item">
+            <span class="spec-list__key">1. Teléfono A</span>
+            <span class="spec-list__val">Toque "Exportar respaldo (.json)" y envíe el archivo por Bluetooth, Quick Share, cable USB o WhatsApp cuando tenga señal.</span>
+          </li>
+          <li class="spec-list__item">
+            <span class="spec-list__key">2. Teléfono B</span>
+            <span class="spec-list__val">Toque "Importar y fusionar (.json)" y elija el archivo recibido. El sistema valida todo el archivo antes de escribir.</span>
+          </li>
+          <li class="spec-list__item">
+            <span class="spec-list__key">3. Regla LWW</span>
+            <span class="spec-list__val">Por cada "id" (o "clave" en config), gana siempre el registro con "updated_at" más reciente. Nada se duplica.</span>
+          </li>
+        </ul>
+      </article>
+
+      ${renderFarmConfigCard()}
+    `;
+  }
+
+  function renderPhasePlaceholderView(viewId) {
+    const view = VIEWS[viewId];
+    const mod = MODULES[view.module];
+    const linkedStoresHTML = (view.stores || [])
+      .map((storeName) => {
+        const def = DB.STORE_DEFINITIONS[storeName];
+        const stat = state.dbStats[storeName] || { active: 0 };
+        const indicesText = def.indices.length > 0 ? def.indices.join(', ') : '(clave directa)';
+        return `
+          <li class="spec-list__item">
+            <span class="spec-list__key">${escapeHTML(storeName)}</span>
+            <span class="spec-list__val">keyPath: "${escapeHTML(def.keyPath)}" · índices: [${escapeHTML(indicesText)}] · activos: ${stat.active}</span>
+          </li>
+        `;
+      })
+      .join('');
+
+    return `
+      <header class="view-header">
+        <span class="view-header__kicker">${escapeHTML(mod.label)}</span>
+        <h1 class="view-header__title">${escapeHTML(view.title)}</h1>
+        <p class="view-header__desc">${escapeHTML(view.summary)}</p>
+      </header>
+
+      <article class="field-card field-card--earth">
+        <div class="field-card__header">
+          <div>
+            <h2 class="field-card__title">Módulo listo para Fase ${view.phase}</h2>
+            <p class="field-card__subtitle">
+              La arquitectura de navegación, el caché offline y los almacenes en <strong>ControlGanaderoDB v1</strong> ya están habilitados para esta pantalla.
+            </p>
+          </div>
+          <span class="phase-badge">Fase ${view.phase}</span>
+        </div>
+
+        <ul class="spec-list">
+          ${linkedStoresHTML}
+        </ul>
+
+        <div class="btn-row">
+          <button type="button" id="btn-goto-fase1" class="btn btn--primary" data-goto-view="reportes-copias">
+            <span>Ir a Datos de la finca y Respaldos (Fase 1)</span>
+          </button>
+        </div>
+      </article>
+    `;
+  }
+
+  /* ========================================================================
+     Acciones del Módulo Funcional Fase 1 (Guardar Config, Exportar, Fusionar)
+     ======================================================================== */
+
+  async function handleSaveFarmForm(event) {
+    event.preventDefault();
+    const fincaInput = document.getElementById('input-finca-nombre');
+    const operadorInput = document.getElementById('input-operador-nombre');
+    const saveBtn = document.getElementById('btn-guardar-finca');
+
+    const fincaVal = fincaInput ? fincaInput.value.trim() : '';
+    const operadorVal = operadorInput ? operadorInput.value.trim() : '';
+
+    try {
+      if (saveBtn) saveBtn.disabled = true;
+
+      await DB.setConfigValue('finca_nombre', fincaVal);
+      await DB.setConfigValue('operador_nombre', operadorVal);
+      await refreshFarmIdentityAndStats();
+
+      state.lastFincaNotice = `Datos guardados localmente en IndexedDB (${formatDateTimeLocal(state.configUpdatedAt)}).`;
+      renderCurrentView(false);
+      showToast('Datos de la finca guardados sin conexión.');
+    } catch (err) {
+      reportError(err, 'Error guardando Datos de la finca');
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function handleExportBackup() {
+    const exportBtn = document.getElementById('btn-exportar-respaldo');
+    try {
+      if (exportBtn) exportBtn.disabled = true;
+
+      const backupPayload = await DB.exportBackupData();
+      const jsonText = JSON.stringify(backupPayload, null, 2);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+
+      const datePart = backupPayload.exported_at.slice(0, 10);
+      const fincaSlug = slugifyFileName(state.fincaNombre || 'control-ganadero');
+      const fileName = `respaldo-ganadero-${fincaSlug}-${datePart}.json`;
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+
+      state.lastExportNotice = `Respaldo "${fileName}" generado (${backupPayload.meta.total_records} registros en 7 almacenes de texto; almacén "fotos" excluido).`;
+      renderCurrentView(false);
+      showToast('Archivo de respaldo (.json) descargado.');
+    } catch (err) {
+      reportError(err, 'Error exportando respaldo JSON');
+    } finally {
+      if (exportBtn) exportBtn.disabled = false;
+    }
+  }
+
+  async function handleImportFileSelected(event) {
+    const input = event.target;
+    const file = input && input.files && input.files[0] ? input.files[0] : null;
+    if (!file) return;
+
+    const importBtn = document.getElementById('btn-importar-fusionar');
+    state.lastMergeError = '';
+    state.lastMergeSummary = null;
+
+    try {
+      if (importBtn) importBtn.disabled = true;
+
+      const rawText = await readFileAsText(file);
+      if (!rawText || rawText.trim() === '') {
+        throw new Error('El archivo seleccionado está vacío.');
+      }
+
+      let parsedPayload;
+      try {
+        parsedPayload = JSON.parse(rawText);
+      } catch (_parseErr) {
+        throw new Error('El archivo no contiene un formato JSON válido o está truncado.');
+      }
+
+      const mergeSummary = await DB.importAndMergeBackup(parsedPayload);
+      await refreshFarmIdentityAndStats();
+
+      state.lastMergeSummary = mergeSummary;
+      state.lastMergeError = '';
+      renderCurrentView(false);
+      showToast(
+        `Fusión lista: +${mergeSummary.added} agregados, ${mergeSummary.updated} actualizados, ${mergeSummary.skipped} omitidos.`
+      );
+    } catch (err) {
+      // Error de validación o formato: se informa claramente en la tarjeta sin corromper nada
+      state.lastMergeError = err && err.message ? err.message : String(err);
+      renderCurrentView(false);
+      showToast('Archivo rechazado: revise el detalle en pantalla.');
+    } finally {
+      // Limpia el input para permitir volver a elegir el mismo archivo tras corregirlo
+      input.value = '';
+      if (importBtn) importBtn.disabled = false;
+    }
+  }
+
+  function bindDynamicViewEvents() {
+    const farmForm = document.getElementById('form-datos-finca');
+    if (farmForm) {
+      farmForm.addEventListener('submit', handleSaveFarmForm);
+    }
+
+    const exportBtn = document.getElementById('btn-exportar-respaldo');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', handleExportBackup);
+    }
+
+    const importBtn = document.getElementById('btn-importar-fusionar');
+    const fileInput = document.getElementById('input-archivo-respaldo');
+    if (importBtn && fileInput) {
+      importBtn.addEventListener('click', () => {
+        fileInput.click();
+      });
+      fileInput.addEventListener('change', handleImportFileSelected);
+    }
+
+    const gotoBtn = document.getElementById('btn-goto-fase1');
+    if (gotoBtn) {
+      gotoBtn.addEventListener('click', () => {
+        const target = gotoBtn.getAttribute('data-goto-view');
+        if (target) navigateToView(target);
+      });
+    }
+  }
+
+  /* ========================================================================
+     Enrutador SPA sin recarga de página
+     ======================================================================== */
+
+  function updateNavigationActiveStates() {
+    const activeDef = VIEWS[state.currentView];
+    const activeModule = activeDef ? activeDef.module : 'inicio';
+
+    // Sublinks del drawer
+    document.querySelectorAll('.drawer-sublink[data-view]').forEach((btn) => {
+      const isMatch = btn.getAttribute('data-view') === state.currentView;
+      btn.classList.toggle('is-active', isMatch);
+      if (isMatch) {
+        btn.setAttribute('aria-current', 'page');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
+    });
+
+    // Barra inferior fija (4 módulos: inicio, hato, repro, manejo)
+    document.querySelectorAll('.bottom-nav__btn[data-bottom-module]').forEach((btn) => {
+      const mod = btn.getAttribute('data-bottom-module');
+      const isMatch = mod === activeModule;
+      btn.classList.toggle('is-active', isMatch);
+      if (isMatch) {
+        btn.setAttribute('aria-current', 'page');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  function renderCurrentView(scrollToTop = true) {
+    const outlet = document.getElementById('view-outlet');
+    if (!outlet) return;
+
+    const viewDef = VIEWS[state.currentView] || VIEWS['inicio-alertas'];
+    renderSubnavStrip(viewDef.module);
+
+    if (state.currentView === 'reportes-copias') {
+      outlet.innerHTML = renderCopiasView();
+    } else if (state.currentView === 'reportes-fusionar') {
+      outlet.innerHTML = renderFusionarView();
+    } else {
+      outlet.innerHTML = renderPhasePlaceholderView(state.currentView);
+    }
+
+    updateNavigationActiveStates();
+    bindDynamicViewEvents();
+
+    const fincaSuffix = state.fincaNombre.trim() || 'Control Ganadero';
+    document.title = `${viewDef.title} — ${fincaSuffix}`;
+
+    if (scrollToTop) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }
+
+  function navigateToView(viewId, options = {}) {
+    if (!Object.prototype.hasOwnProperty.call(VIEWS, viewId)) {
+      return;
+    }
+
+    const viewDef = VIEWS[viewId];
+    state.currentView = viewId;
+    state.lastViewByModule[viewDef.module] = viewId;
+
+    // Cierra siempre el drawer al elegir cualquier subopción
+    closeDrawer(false);
+
+    if (!options.skipHashUpdate) {
+      const targetHash = `#${viewId}`;
+      if (window.location.hash !== targetHash) {
+        try {
+          history.replaceState(null, '', targetHash);
+        } catch (_e) {
+          window.location.hash = targetHash;
+        }
+      }
+    }
+
+    renderCurrentView(true);
+  }
+
+  function resolveInitialViewFromHash() {
+    const rawHash = (window.location.hash || '').replace(/^#/, '').trim();
+    if (rawHash && Object.prototype.hasOwnProperty.call(VIEWS, rawHash)) {
+      return rawHash;
+    }
+    return 'inicio-alertas';
+  }
+
+  /* ========================================================================
+     Inicialización Global de Eventos Fijos
+     ======================================================================== */
+
+  function bindShellEvents() {
+    const openBtn = document.getElementById('btn-open-drawer');
+    const closeBtn = document.getElementById('btn-close-drawer');
+    const backdrop = document.getElementById('drawer-backdrop');
+
+    if (openBtn) {
+      openBtn.addEventListener('click', openDrawer);
+    }
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => closeDrawer(true));
+    }
+    if (backdrop) {
+      backdrop.addEventListener('click', () => closeDrawer(true));
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        closeDrawer(true);
+      }
+    });
+
+    // Acordeón de los 5 módulos dentro del drawer
+    document.querySelectorAll('.accordion-group[data-accordion-module]').forEach((group) => {
+      const moduleId = group.getAttribute('data-accordion-module');
+      const trigger = group.querySelector('.accordion-trigger');
+      if (trigger && moduleId) {
+        trigger.addEventListener('click', () => {
+          expandAccordionModule(moduleId, false);
+        });
+      }
+    });
+
+    // Subopciones del drawer (cierra drawer + muestra vista sin recargar)
+    document.querySelectorAll('.drawer-sublink[data-view]').forEach((subBtn) => {
+      subBtn.addEventListener('click', () => {
+        const targetView = subBtn.getAttribute('data-view');
+        if (targetView) {
+          navigateToView(targetView);
+        }
+      });
+    });
+
+    // Tira horizontal de píldoras del módulo actual (delegación de eventos)
+    const subnavStrip = document.getElementById('module-subnav');
+    if (subnavStrip) {
+      subnavStrip.addEventListener('click', (event) => {
+        const pill = event.target.closest('.subnav-pill[data-view]');
+        if (!pill) return;
+        const targetView = pill.getAttribute('data-view');
+        if (targetView) {
+          navigateToView(targetView);
+        }
+      });
+    }
+
+    // Barra inferior fija de 4 accesos (Inicio, Hato, Reproducción, Manejo)
+    document.querySelectorAll('.bottom-nav__btn[data-bottom-module]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        const modId = tabBtn.getAttribute('data-bottom-module');
+        const mod = MODULES[modId];
+        if (!mod) return;
+
+        const currentMod = VIEWS[state.currentView] ? VIEWS[state.currentView].module : '';
+        // Si ya está en ese módulo, lleva a su vista principal; si viene de otro, restaura su última subvista
+        const destinationView = currentMod === modId
+          ? mod.defaultView
+          : (state.lastViewByModule[modId] || mod.defaultView);
+
+        navigateToView(destinationView);
+      });
+    });
+
+    // Indicador de conexión Online / Modo offline listo
+    window.addEventListener('online', () => {
+      updateConnectionIndicator();
+      showToast('Conexión restablecida (Online).');
+    });
+
+    window.addEventListener('offline', () => {
+      updateConnectionIndicator();
+      showToast('Sin internet: Modo offline listo y operando con base local.');
+    });
+
+    const connBadge = document.getElementById('connection-badge');
+    if (connBadge) {
+      connBadge.addEventListener('click', () => {
+        const netMsg = navigator.onLine !== false ? 'Online' : 'Sin señal (Modo offline listo)';
+        const swMsg = state.swReady ? 'Caché PWA activa' : 'Almacenamiento local activo';
+        showToast(`${netMsg} · ${swMsg} · ${DB.DB_NAME} v${DB.DB_VERSION}`);
+      });
+    }
+
+    // Soporte de cambio manual de hash / botón atrás
+    window.addEventListener('hashchange', () => {
+      const target = resolveInitialViewFromHash();
+      if (target !== state.currentView) {
+        navigateToView(target, { skipHashUpdate: true });
+      }
+    });
+  }
+
+  /* ========================================================================
+     Arranque Blindado
+     ======================================================================== */
+
+  async function bootstrap() {
+    try {
+      bindShellEvents();
+      updateConnectionIndicator();
+      registerServiceWorker();
+
+      await DB.openDB();
+      await refreshFarmIdentityAndStats();
+
+      const startView = resolveInitialViewFromHash();
+      navigateToView(startView, { skipHashUpdate: true });
+    } catch (err) {
+      reportError(err, 'Fallo durante el arranque inicial');
+      // Aun si IndexedDB estuviera bloqueado en modo incógnito estricto, pintamos la navegación
+      const fallbackView = resolveInitialViewFromHash();
+      state.currentView = fallbackView;
+      renderCurrentView(false);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
+})();

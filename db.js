@@ -1,0 +1,763 @@
+/**
+ * Control Ganadero — Capa de Base de Datos Offline-First (IndexedDB)
+ * Base de datos fija: ControlGanaderoDB (Versión 1)
+ * Cero dependencias externas · ES6+ estándar
+ */
+(function (global) {
+  'use strict';
+
+  const DB_NAME = 'ControlGanaderoDB';
+  const DB_VERSION = 1;
+  const SCHEMA_VERSION = 1;
+
+  /**
+   * Definición inmutable del esquema v1 preparado para todas las fases.
+   */
+  const STORE_DEFINITIONS = Object.freeze({
+    animales: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['chapeta', 'estado', 'lote', 'updated_at']
+    },
+    reproduccion: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['animal_id', 'tipo', 'fecha', 'updated_at']
+    },
+    termo_semen: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['toro', 'updated_at']
+    },
+    manejo_sanidad: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['animal_id', 'tipo', 'fecha', 'updated_at']
+    },
+    pesajes: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['animal_id', 'fecha', 'updated_at']
+    },
+    potreros: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['nombre', 'updated_at']
+    },
+    fotos: {
+      keyPath: 'id',
+      operational: true,
+      indices: ['animal_id']
+    },
+    config: {
+      keyPath: 'clave',
+      operational: false,
+      indices: []
+    }
+  });
+
+  const ALL_STORES = Object.freeze(Object.keys(STORE_DEFINITIONS));
+  // Excluye 'fotos' intencionalmente para mantener respaldos JSON livianos en campo
+  const TEXT_BACKUP_STORES = Object.freeze(
+    ALL_STORES.filter((name) => name !== 'fotos')
+  );
+
+  let dbInstance = null;
+  let openPromise = null;
+
+  /**
+   * Genera un UUID v4 compatible incluso en contextos sin crypto.randomUUID.
+   */
+  function generateUUIDv4() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < 16; i += 1) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    // RFC 4122 versión 4 y variante 10xx
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'));
+    return (
+      hex[0] + hex[1] + hex[2] + hex[3] + '-' +
+      hex[4] + hex[5] + '-' +
+      hex[6] + hex[7] + '-' +
+      hex[8] + hex[9] + '-' +
+      hex[10] + hex[11] + hex[12] + hex[13] + hex[14] + hex[15]
+    );
+  }
+
+  function isPlainObject(val) {
+    return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+  }
+
+  function isValidISODate(val) {
+    if (typeof val !== 'string' || val.trim().length < 10) {
+      return false;
+    }
+    const parsed = Date.parse(val);
+    return !Number.isNaN(parsed);
+  }
+
+  function assertValidStore(storeName) {
+    if (!Object.prototype.hasOwnProperty.call(STORE_DEFINITIONS, storeName)) {
+      throw new Error(`Almacén IndexedDB desconocido: "${storeName}".`);
+    }
+    return STORE_DEFINITIONS[storeName];
+  }
+
+  /**
+   * Abre (o reutiliza) la conexión a ControlGanaderoDB v1.
+   */
+  function openDB() {
+    if (dbInstance) {
+      return Promise.resolve(dbInstance);
+    }
+    if (openPromise) {
+      return openPromise;
+    }
+
+    openPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        openPromise = null;
+        reject(new Error('Este navegador no soporta IndexedDB o el almacenamiento local está bloqueado.'));
+        return;
+      }
+
+      let request;
+      try {
+        request = indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (err) {
+        openPromise = null;
+        reject(new Error(`No se pudo iniciar IndexedDB: ${err.message || err}`));
+        return;
+      }
+
+      request.onupgradeneeded = (event) => {
+        const db = event.target.result;
+
+        ALL_STORES.forEach((storeName) => {
+          const def = STORE_DEFINITIONS[storeName];
+          let store;
+          if (!db.objectStoreNames.contains(storeName)) {
+            store = db.createObjectStore(storeName, { keyPath: def.keyPath });
+          } else {
+            store = event.target.transaction.objectStore(storeName);
+          }
+
+          def.indices.forEach((indexName) => {
+            if (!store.indexNames.contains(indexName)) {
+              store.createIndex(indexName, indexName, { unique: false });
+            }
+          });
+        });
+      };
+
+      request.onsuccess = (event) => {
+        dbInstance = event.target.result;
+
+        dbInstance.onversionchange = () => {
+          if (dbInstance) {
+            dbInstance.close();
+            dbInstance = null;
+          }
+        };
+
+        dbInstance.onclose = () => {
+          dbInstance = null;
+        };
+
+        openPromise = null;
+        resolve(dbInstance);
+      };
+
+      request.onerror = (event) => {
+        openPromise = null;
+        const reason = event.target && event.target.error
+          ? event.target.error.message
+          : 'Error desconocido al abrir IndexedDB';
+        reject(new Error(`Error abriendo ${DB_NAME}: ${reason}`));
+      };
+
+      request.onblocked = () => {
+        openPromise = null;
+        reject(new Error(`La base de datos ${DB_NAME} está bloqueada por otra pestaña abierta. Ciérrela y recargue.`));
+      };
+    });
+
+    return openPromise;
+  }
+
+  /**
+   * Obtiene todos los registros de un object store.
+   * Por defecto filtra los borrados lógicos (deleted === true) en almacenes operativos.
+   * Pase { includeDeleted: true } para incluir tombstones (p. ej. en respaldos).
+   */
+  async function getAll(storeName, options = {}) {
+    const def = assertValidStore(storeName);
+    const includeDeleted = Boolean(options && options.includeDeleted);
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.getAll();
+      let records = [];
+
+      req.onsuccess = () => {
+        records = Array.isArray(req.result) ? req.result : [];
+      };
+
+      tx.oncomplete = () => {
+        if (def.operational && !includeDeleted) {
+          resolve(records.filter((item) => item && item.deleted !== true));
+        } else {
+          resolve(records);
+        }
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error al leer "${storeName}": ${tx.error ? tx.error.message : 'transacción fallida'}`));
+      };
+
+      tx.onabort = () => {
+        reject(new Error(`Lectura abortada en "${storeName}": ${tx.error ? tx.error.message : 'abortada'}`));
+      };
+    });
+  }
+
+  /**
+   * Obtiene un registro puntual por su clave primaria ("id" o "clave" en config).
+   * En almacenes operativos retorna null si está marcado con deleted: true,
+   * salvo que se indique { includeDeleted: true }.
+   */
+  async function getById(storeName, key, options = {}) {
+    const def = assertValidStore(storeName);
+    if (typeof key !== 'string' || key.trim() === '') {
+      throw new Error(`Clave inválida al consultar "${storeName}".`);
+    }
+    const includeDeleted = Boolean(options && options.includeDeleted);
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.get(key);
+      let record = null;
+
+      req.onsuccess = () => {
+        record = req.result || null;
+      };
+
+      tx.oncomplete = () => {
+        if (record && def.operational && record.deleted === true && !includeDeleted) {
+          resolve(null);
+          return;
+        }
+        resolve(record);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error al consultar "${storeName}" [${key}]: ${tx.error ? tx.error.message : 'fallo'}`));
+      };
+    });
+  }
+
+  /**
+   * Inserta o actualiza un registro asegurando metadatos obligatorios:
+   * - Almacenes operativos: id (UUID v4), created_at (ISO), updated_at (ISO), deleted (boolean)
+   * - Almacén config: clave (string), created_at (ISO), updated_at (ISO)
+   */
+  async function put(storeName, data, options = {}) {
+    const def = assertValidStore(storeName);
+    if (!isPlainObject(data)) {
+      throw new Error(`El registro para "${storeName}" debe ser un objeto válido.`);
+    }
+
+    const preserveTimestamps = Boolean(options && options.preserveTimestamps);
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      let savedRecord = null;
+
+      try {
+        if (def.operational) {
+          const id = (typeof data.id === 'string' && data.id.trim() !== '')
+            ? data.id.trim()
+            : generateUUIDv4();
+
+          const getReq = store.get(id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result || null;
+            const createdAt = (existing && isValidISODate(existing.created_at))
+              ? existing.created_at
+              : (isValidISODate(data.created_at) ? data.created_at : nowISO);
+
+            const updatedAt = (preserveTimestamps && isValidISODate(data.updated_at))
+              ? data.updated_at
+              : nowISO;
+
+            const deleted = typeof data.deleted === 'boolean'
+              ? data.deleted
+              : (existing && typeof existing.deleted === 'boolean' ? existing.deleted : false);
+
+            savedRecord = Object.assign({}, existing || {}, data, {
+              id,
+              created_at: createdAt,
+              updated_at: updatedAt,
+              deleted
+            });
+
+            store.put(savedRecord);
+          };
+        } else {
+          // Almacén config (keyPath: "clave")
+          const clave = typeof data.clave === 'string' ? data.clave.trim() : '';
+          if (!clave) {
+            tx.abort();
+            reject(new Error('El almacén "config" requiere una propiedad "clave" no vacía.'));
+            return;
+          }
+
+          const getReq = store.get(clave);
+          getReq.onsuccess = () => {
+            const existing = getReq.result || null;
+            const createdAt = (existing && isValidISODate(existing.created_at))
+              ? existing.created_at
+              : (isValidISODate(data.created_at) ? data.created_at : nowISO);
+
+            const updatedAt = (preserveTimestamps && isValidISODate(data.updated_at))
+              ? data.updated_at
+              : nowISO;
+
+            savedRecord = Object.assign({}, existing || {}, data, {
+              clave,
+              created_at: createdAt,
+              updated_at: updatedAt
+            });
+
+            store.put(savedRecord);
+          };
+        }
+      } catch (err) {
+        tx.abort();
+        reject(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        resolve(savedRecord);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error guardando en "${storeName}": ${tx.error ? tx.error.message : 'transacción fallida'}`));
+      };
+
+      tx.onabort = () => {
+        if (tx.error) {
+          reject(new Error(`Escritura abortada en "${storeName}": ${tx.error.message}`));
+        }
+      };
+    });
+  }
+
+  /**
+   * Borrado lógico (soft delete): marca deleted = true y actualiza updated_at (ISO).
+   * Conserva el registro como tombstone para sincronización segura entre teléfonos.
+   */
+  async function softDelete(storeName, id) {
+    const def = assertValidStore(storeName);
+    if (!def.operational) {
+      throw new Error(`El borrado lógico (softDelete) aplica solo a almacenes operativos, no a "${storeName}".`);
+    }
+    if (typeof id !== 'string' || id.trim() === '') {
+      throw new Error(`Se requiere un "id" válido para eliminar en "${storeName}".`);
+    }
+
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const getReq = store.get(id.trim());
+      let updatedRecord = null;
+      let notFound = false;
+
+      getReq.onsuccess = () => {
+        const existing = getReq.result;
+        if (!existing) {
+          notFound = true;
+          return;
+        }
+        updatedRecord = Object.assign({}, existing, {
+          deleted: true,
+          created_at: isValidISODate(existing.created_at) ? existing.created_at : nowISO,
+          updated_at: nowISO
+        });
+        store.put(updatedRecord);
+      };
+
+      tx.oncomplete = () => {
+        if (notFound) {
+          resolve(null);
+          return;
+        }
+        resolve(updatedRecord);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error en borrado lógico de "${storeName}" [${id}]: ${tx.error ? tx.error.message : 'fallo'}`));
+      };
+    });
+  }
+
+  /**
+   * Helpers específicos para el store "config"
+   */
+  async function getConfigValue(clave, fallback = '') {
+    const entry = await getById('config', clave);
+    if (!entry || typeof entry.valor === 'undefined') {
+      return fallback;
+    }
+    return entry.valor;
+  }
+
+  async function setConfigValue(clave, valor) {
+    return put('config', { clave, valor });
+  }
+
+  /**
+   * Obtiene conteos en vivo de todos los stores para diagnóstico e interfaz.
+   */
+  async function getDatabaseStats() {
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(ALL_STORES, 'readonly');
+      const stats = {};
+
+      ALL_STORES.forEach((storeName) => {
+        const def = STORE_DEFINITIONS[storeName];
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => {
+          const items = Array.isArray(req.result) ? req.result : [];
+          if (def.operational) {
+            const active = items.filter((r) => r && r.deleted !== true).length;
+            const deleted = items.length - active;
+            stats[storeName] = { active, deleted, total: items.length };
+          } else {
+            stats[storeName] = { active: items.length, deleted: 0, total: items.length };
+          }
+        };
+      });
+
+      tx.oncomplete = () => resolve(stats);
+      tx.onerror = () => reject(new Error('No se pudieron obtener las estadísticas de la base de datos.'));
+    });
+  }
+
+  /**
+   * Genera el objeto completo de respaldo excluyendo el store "fotos".
+   */
+  async function exportBackupData() {
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(TEXT_BACKUP_STORES, 'readonly');
+      const storesPayload = {};
+      let totalRecords = 0;
+
+      TEXT_BACKUP_STORES.forEach((storeName) => {
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          storesPayload[storeName] = rows;
+          totalRecords += rows.length;
+        };
+      });
+
+      tx.oncomplete = () => {
+        const configRows = storesPayload.config || [];
+        const fincaEntry = configRows.find((c) => c && c.clave === 'finca_nombre');
+        const operadorEntry = configRows.find((c) => c && c.clave === 'operador_nombre');
+
+        resolve({
+          app: 'ControlGanadero',
+          schema_version: SCHEMA_VERSION,
+          db_name: DB_NAME,
+          db_version: DB_VERSION,
+          exported_at: new Date().toISOString(),
+          meta: {
+            finca_nombre: fincaEntry ? String(fincaEntry.valor || '') : '',
+            operador_nombre: operadorEntry ? String(operadorEntry.valor || '') : '',
+            excluded_stores: ['fotos'],
+            total_records: totalRecords
+          },
+          stores: storesPayload
+        });
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error al exportar respaldo: ${tx.error ? tx.error.message : 'fallo de lectura'}`));
+      };
+    });
+  }
+
+  /**
+   * Valida de manera estricta y sin efectos secundarios un archivo de respaldo ANTES de tocar IndexedDB.
+   * Retorna los registros normalizados listos para fusionar o lanza un Error descriptivo.
+   */
+  function validateBackupPayload(payload) {
+    if (!isPlainObject(payload)) {
+      throw new Error('Formato inválido: el respaldo debe ser un objeto JSON.');
+    }
+
+    if (typeof payload.schema_version !== 'number' || !Number.isInteger(payload.schema_version)) {
+      throw new Error('Falta "schema_version" numérico en el archivo de respaldo.');
+    }
+
+    if (payload.schema_version > SCHEMA_VERSION || payload.schema_version < 1) {
+      throw new Error(
+        `Versión de esquema no compatible (${payload.schema_version}). Esta aplicación soporta hasta la versión ${SCHEMA_VERSION}.`
+      );
+    }
+
+    if (!isValidISODate(payload.exported_at)) {
+      throw new Error('El respaldo no contiene una fecha de exportación ("exported_at") válida en formato ISO.');
+    }
+
+    if (!isPlainObject(payload.stores)) {
+      throw new Error('Estructura inválida: falta el bloque "stores" con los almacenes de datos.');
+    }
+
+    const incomingStoreNames = Object.keys(payload.stores);
+    if (incomingStoreNames.length === 0) {
+      throw new Error('El bloque "stores" del archivo está vacío.');
+    }
+
+    for (let i = 0; i < incomingStoreNames.length; i += 1) {
+      const storeName = incomingStoreNames[i];
+      if (storeName === 'fotos') {
+        throw new Error('El archivo incluye el almacén binario "fotos", el cual no está permitido en respaldos livianos JSON.');
+      }
+      if (!TEXT_BACKUP_STORES.includes(storeName)) {
+        throw new Error(`El archivo contiene un almacén desconocido o no permitido: "${storeName}".`);
+      }
+      if (!Array.isArray(payload.stores[storeName])) {
+        throw new Error(`El almacén "${storeName}" dentro del respaldo debe ser una lista (array).`);
+      }
+    }
+
+    const normalizedStores = {};
+    let totalValidRecords = 0;
+
+    TEXT_BACKUP_STORES.forEach((storeName) => {
+      const rawList = Array.isArray(payload.stores[storeName]) ? payload.stores[storeName] : [];
+      const def = STORE_DEFINITIONS[storeName];
+      const normalizedList = [];
+
+      rawList.forEach((item, idx) => {
+        if (!isPlainObject(item)) {
+          throw new Error(`Registro inválido en "${storeName}" (posición ${idx + 1}): no es un objeto.`);
+        }
+
+        const primaryKey = item[def.keyPath];
+        if (typeof primaryKey !== 'string' || primaryKey.trim() === '') {
+          throw new Error(
+            `Registro inválido en "${storeName}" (posición ${idx + 1}): falta "${def.keyPath}" de tipo texto.`
+          );
+        }
+
+        if (!isValidISODate(item.updated_at)) {
+          throw new Error(
+            `Registro "${primaryKey}" en "${storeName}" no tiene una fecha "updated_at" ISO válida.`
+          );
+        }
+
+        if (typeof item.created_at !== 'undefined' && !isValidISODate(item.created_at)) {
+          throw new Error(
+            `Registro "${primaryKey}" en "${storeName}" tiene una fecha "created_at" corrupta.`
+          );
+        }
+
+        if (def.operational) {
+          if (typeof item.deleted !== 'undefined' && typeof item.deleted !== 'boolean') {
+            throw new Error(
+              `Registro "${primaryKey}" en "${storeName}" tiene un campo "deleted" que no es booleano.`
+            );
+          }
+
+          normalizedList.push(
+            Object.assign({}, item, {
+              id: primaryKey.trim(),
+              created_at: isValidISODate(item.created_at) ? item.created_at : item.updated_at,
+              updated_at: item.updated_at,
+              deleted: typeof item.deleted === 'boolean' ? item.deleted : false
+            })
+          );
+        } else {
+          // config
+          normalizedList.push(
+            Object.assign({}, item, {
+              clave: primaryKey.trim(),
+              created_at: isValidISODate(item.created_at) ? item.created_at : item.updated_at,
+              updated_at: item.updated_at
+            })
+          );
+        }
+
+        totalValidRecords += 1;
+      });
+
+      normalizedStores[storeName] = normalizedList;
+    });
+
+    return {
+      schema_version: payload.schema_version,
+      exported_at: payload.exported_at,
+      meta: isPlainObject(payload.meta) ? payload.meta : {},
+      stores: normalizedStores,
+      total_records: totalValidRecords
+    };
+  }
+
+  /**
+   * Valida y fusiona atómicamente un respaldo JSON contra IndexedDB.
+   * Regla determinista de conflicto por "id" (o "clave" en config):
+   * - Si no existe localmente => AGREGADO
+   * - Si incoming.updated_at > local.updated_at => ACTUALIZADO
+   * - Si incoming.updated_at <= local.updated_at => OMITIDO (más antiguo o igual)
+   */
+  async function importAndMergeBackup(rawPayload) {
+    // Paso 1: Validación 100% previa antes de abrir transacción de escritura
+    const validated = validateBackupPayload(rawPayload);
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(TEXT_BACKUP_STORES, 'readwrite');
+
+      const summary = {
+        schema_version: validated.schema_version,
+        source_exported_at: validated.exported_at,
+        source_finca: validated.meta && validated.meta.finca_nombre ? String(validated.meta.finca_nombre) : '',
+        evaluated: 0,
+        added: 0,
+        updated: 0,
+        skipped: 0,
+        by_store: {}
+      };
+
+      TEXT_BACKUP_STORES.forEach((storeName) => {
+        const incomingRows = validated.stores[storeName];
+        const def = STORE_DEFINITIONS[storeName];
+        const keyField = def.keyPath;
+
+        summary.by_store[storeName] = {
+          evaluated: incomingRows.length,
+          added: 0,
+          updated: 0,
+          skipped: 0
+        };
+
+        if (incomingRows.length === 0) {
+          return;
+        }
+
+        const store = tx.objectStore(storeName);
+        const getAllReq = store.getAll();
+
+        getAllReq.onsuccess = () => {
+          const existingRows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+          const localMap = new Map();
+          existingRows.forEach((row) => {
+            if (row && typeof row[keyField] === 'string') {
+              localMap.set(row[keyField], row);
+            }
+          });
+
+          // Seguimiento de registros recién insertados en este mismo lote por si el JSON trae claves repetidas
+          const newlyAddedInBatch = new Set();
+
+          incomingRows.forEach((incoming) => {
+            summary.evaluated += 1;
+            const key = incoming[keyField];
+            const current = localMap.get(key);
+
+            if (!current) {
+              store.put(incoming);
+              localMap.set(key, incoming);
+              newlyAddedInBatch.add(key);
+              summary.added += 1;
+              summary.by_store[storeName].added += 1;
+              return;
+            }
+
+            const incomingTime = Date.parse(incoming.updated_at);
+            const currentTime = Date.parse(current.updated_at);
+
+            if (incomingTime > currentTime) {
+              store.put(incoming);
+              localMap.set(key, incoming);
+              if (newlyAddedInBatch.has(key)) {
+                // El registro ya se había contado como agregado en este mismo lote;
+                // actualizamos el valor final pero contamos el duplicado previo como omitido
+                summary.skipped += 1;
+                summary.by_store[storeName].skipped += 1;
+              } else {
+                summary.updated += 1;
+                summary.by_store[storeName].updated += 1;
+              }
+            } else {
+              summary.skipped += 1;
+              summary.by_store[storeName].skipped += 1;
+            }
+          });
+        };
+      });
+
+      tx.oncomplete = () => {
+        resolve(summary);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Fusión abortada por error de escritura: ${tx.error ? tx.error.message : 'error desconocido'}`));
+      };
+
+      tx.onabort = () => {
+        reject(new Error(`La fusión fue revertida automáticamente para proteger sus datos: ${tx.error ? tx.error.message : 'abortada'}`));
+      };
+    });
+  }
+
+  global.CG_DB = Object.freeze({
+    DB_NAME,
+    DB_VERSION,
+    SCHEMA_VERSION,
+    STORE_DEFINITIONS,
+    ALL_STORES,
+    TEXT_BACKUP_STORES,
+    generateUUIDv4,
+    openDB,
+    getAll,
+    getById,
+    put,
+    softDelete,
+    getConfigValue,
+    setConfigValue,
+    getDatabaseStats,
+    exportBackupData,
+    validateBackupPayload,
+    importAndMergeBackup
+  });
+})(window);
