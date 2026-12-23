@@ -93,32 +93,40 @@
       title: 'Lista y buscador',
       shortTitle: 'Lista y buscador',
       phase: 2,
-      stores: ['animales'],
-      summary: 'Consulta instantánea por chapeta, nombre, estado productivo o lote con búsqueda 100% local.'
+      functional: true,
+      stores: ['animales', 'fotos', 'config']
     },
     'hato-nuevo': {
       module: 'hato',
       title: 'Nuevo animal',
       shortTitle: 'Nuevo animal',
       phase: 2,
-      stores: ['animales', 'fotos'],
-      summary: 'Alta individual de bovinos con chapeta, categoría, genealogía y fotografía separada del respaldo liviano.'
+      functional: true,
+      stores: ['animales', 'fotos', 'config']
+    },
+    'hato-ficha': {
+      module: 'hato',
+      title: 'Ficha del animal',
+      shortTitle: 'Ficha',
+      phase: 2,
+      functional: true,
+      stores: ['animales', 'fotos', 'config']
     },
     'hato-bajas': {
       module: 'hato',
       title: 'Bajas/Ventas',
       shortTitle: 'Bajas/Ventas',
       phase: 2,
-      stores: ['animales'],
-      summary: 'Registro trazable de salidas por venta, descarte o mortalidad conservando historial mediante borrado lógico.'
+      functional: true,
+      stores: ['animales']
     },
     'hato-lotes': {
       module: 'hato',
       title: 'Grupos y lotes',
       shortTitle: 'Grupos y lotes',
       phase: 2,
-      stores: ['animales'],
-      summary: 'Clasificación y movimiento rápido de animales entre lotes productivos y reproductivos.'
+      functional: true,
+      stores: ['animales', 'config']
     },
 
     // 3. Reproducción e IA
@@ -352,7 +360,7 @@
     const displayFinca = state.fincaNombre.trim() || 'Control Ganadero';
     const displayOperador = state.operadorNombre.trim()
       ? `Operador: ${state.operadorNombre.trim()}`
-      : 'Fase 1 · Datos locales activos';
+      : 'Fase 2 · Hato offline activo';
 
     if (topFinca) topFinca.textContent = displayFinca;
     if (topMeta) topMeta.textContent = displayOperador;
@@ -912,6 +920,9 @@
 
       const mergeSummary = await DB.importAndMergeBackup(parsedPayload);
       await refreshFarmIdentityAndStats();
+      if (window.CG_HATO && typeof window.CG_HATO.reloadFromDB === 'function') {
+        await window.CG_HATO.reloadFromDB();
+      }
 
       state.lastMergeSummary = mergeSummary;
       state.lastMergeError = '';
@@ -931,7 +942,20 @@
     }
   }
 
+  function isHatoView(viewId) {
+    return typeof viewId === 'string' && viewId.startsWith('hato-');
+  }
+
   function bindDynamicViewEvents() {
+    const outlet = document.getElementById('view-outlet');
+    if (isHatoView(state.currentView) && window.CG_HATO) {
+      window.CG_HATO.bindViewEvents(state.currentView, outlet);
+      return;
+    }
+    if (window.CG_HATO && typeof window.CG_HATO.clearOutletHandlers === 'function') {
+      window.CG_HATO.clearOutletHandlers();
+    }
+
     const farmForm = document.getElementById('form-datos-finca');
     if (farmForm) {
       farmForm.addEventListener('submit', handleSaveFarmForm);
@@ -999,7 +1023,9 @@
     const viewDef = VIEWS[state.currentView] || VIEWS['inicio-alertas'];
     renderSubnavStrip(viewDef.module);
 
-    if (state.currentView === 'reportes-copias') {
+    if (isHatoView(state.currentView) && window.CG_HATO) {
+      window.CG_HATO.renderView(state.currentView, outlet);
+    } else if (state.currentView === 'reportes-copias') {
       outlet.innerHTML = renderCopiasView();
     } else if (state.currentView === 'reportes-fusionar') {
       outlet.innerHTML = renderFusionarView();
@@ -1023,15 +1049,23 @@
       return;
     }
 
+    if (viewId === 'hato-nuevo' && !options.keepEditing && window.CG_HATO) {
+      window.CG_HATO.prepareCreateMode();
+    }
+
     const viewDef = VIEWS[viewId];
     state.currentView = viewId;
-    state.lastViewByModule[viewDef.module] = viewId;
+    state.lastViewByModule[viewDef.module] = viewId === 'hato-ficha' ? 'hato-lista' : viewId;
 
     // Cierra siempre el drawer al elegir cualquier subopción
     closeDrawer(false);
 
     if (!options.skipHashUpdate) {
-      const targetHash = `#${viewId}`;
+      let targetHash = `#${viewId}`;
+      if (viewId === 'hato-ficha' && window.CG_HATO) {
+        const sid = window.CG_HATO.getSelectedAnimalId();
+        if (sid) targetHash = `#hato-ficha/${sid}`;
+      }
       if (window.location.hash !== targetHash) {
         try {
           history.replaceState(null, '', targetHash);
@@ -1046,7 +1080,16 @@
 
   function resolveInitialViewFromHash() {
     const rawHash = (window.location.hash || '').replace(/^#/, '').trim();
+    if (rawHash.startsWith('hato-ficha/')) {
+      const animalId = rawHash.slice('hato-ficha/'.length).trim();
+      if (animalId && window.CG_HATO) {
+        window.CG_HATO.setSelectedAnimalId(animalId, 'hato-lista');
+        return 'hato-ficha';
+      }
+      return 'hato-lista';
+    }
     if (rawHash && Object.prototype.hasOwnProperty.call(VIEWS, rawHash)) {
+      if (rawHash === 'hato-ficha') return 'hato-lista';
       return rawHash;
     }
     return 'inicio-alertas';
@@ -1073,6 +1116,10 @@
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
+        if (window.CG_HATO && window.CG_HATO.isLightboxOpen()) {
+          window.CG_HATO.closeLightbox();
+          return;
+        }
         closeDrawer(true);
       }
     });
@@ -1151,7 +1198,7 @@
     // Soporte de cambio manual de hash / botón atrás
     window.addEventListener('hashchange', () => {
       const target = resolveInitialViewFromHash();
-      if (target !== state.currentView) {
+      if (target !== state.currentView || target === 'hato-ficha') {
         navigateToView(target, { skipHashUpdate: true });
       }
     });
@@ -1167,7 +1214,22 @@
       updateConnectionIndicator();
       registerServiceWorker();
 
+      if (window.CG_HATO && typeof window.CG_HATO.init === 'function') {
+        window.CG_HATO.init({
+          navigateToView,
+          showToast,
+          reportError,
+          escapeHTML,
+          formatDateTimeLocal,
+          refreshStats: refreshFarmIdentityAndStats,
+          rerenderCurrentView: renderCurrentView
+        });
+      }
+
       await DB.openDB();
+      if (window.CG_HATO && typeof window.CG_HATO.ensureSeededAndLoaded === 'function') {
+        await window.CG_HATO.ensureSeededAndLoaded();
+      }
       await refreshFarmIdentityAndStats();
 
       const startView = resolveInitialViewFromHash();

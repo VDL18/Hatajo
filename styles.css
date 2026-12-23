@@ -1034,3 +1034,1061 @@ button {
     font-size: 1.65rem;
   }
 }
+
+/* ==========================================================================
+   Fase 2 — Módulo Hato (Inventario) · Alto Contraste Solar y Tacto >= 48px
+   ========================================================================== */
+
+body.lightbox-open {
+  overflow: hidden;
+}
+
+.hato-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hato-header-row > div {
+  flex: 1;
+  min-width: 190px;
+}
+
+.btn--sm {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 0.88rem;
+}
+
+.btn-link {
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  min-height: 36px;
+  color: var(--green-700);
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.chip-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 10px;
+  margin: 2px 4px 2px 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--green-700);
+  background-color: var(--green-100);
+  color: var(--green-900);
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+/* Buscador instantáneo */
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.search-box__icon {
+  position: absolute;
+  left: 14px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.search-box__input {
+  padding-left: 44px;
+  padding-right: 46px;
+  min-height: 52px;
+}
+
+.search-box__clear {
+  position: absolute;
+  right: 6px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 1rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-box__clear[hidden] {
+  display: none !important;
+}
+
+/* Chips táctiles de filtros rápidos */
+.filter-section {
+  margin-bottom: 10px;
+}
+
+.filter-section__label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.filter-strip {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.filter-chip {
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 750;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-chip.is-active {
+  background-color: var(--green-700);
+  border-color: var(--green-900);
+  color: var(--text-inverse);
+}
+
+/* Contador e interruptor de inactivos */
+.hato-count-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background-color: var(--bg-sunken);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.hato-count-bar__text {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hato-count-bar__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.toggle-chip input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--green-700);
+  margin: 0;
+}
+
+.toggle-chip.is-checked {
+  background-color: var(--earth-100);
+  border-color: var(--earth-700);
+  color: var(--earth-800);
+}
+
+/* Lista de tarjetas de animales (optimizada para 400+ elementos) */
+.animal-list {
+  display: grid;
+  gap: 9px;
+}
+
+.animal-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  contain: layout style;
+}
+
+.animal-card:active {
+  background-color: var(--green-100);
+  border-color: var(--green-700);
+}
+
+.animal-card--inactive {
+  background-color: #FBF9F5;
+  border-style: dashed;
+  border-color: #A89F8D;
+}
+
+.animal-card__thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-sunken);
+  border: 1.5px solid var(--border-subtle);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--green-700);
+}
+
+.animal-card__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.animal-card__placeholder-svg {
+  width: 34px;
+  height: 34px;
+  opacity: 0.72;
+}
+
+.animal-card__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.animal-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.animal-card__chapeta {
+  font-size: 1.25rem;
+  font-weight: 900;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.animal-card__nombre {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.animal-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.meta-pill--cat {
+  background-color: var(--green-100);
+  border-color: var(--green-200);
+  color: var(--green-900);
+}
+
+.meta-pill--lote {
+  background-color: var(--earth-100);
+  border-color: var(--earth-200);
+  color: var(--earth-800);
+}
+
+.meta-pill--age {
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-pill--money {
+  background-color: var(--ok-100);
+  border-color: var(--ok-border);
+  color: var(--ok-700);
+  font-variant-numeric: tabular-nums;
+}
+
+.animal-card__chev {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+/* Badges de estado */
+.estado-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 850;
+  border: 1.5px solid transparent;
+}
+
+.estado-badge--activo {
+  background-color: var(--ok-100);
+  color: var(--ok-700);
+  border-color: var(--ok-border);
+}
+
+.estado-badge--vendido {
+  background-color: var(--earth-100);
+  color: var(--earth-800);
+  border-color: #C99B63;
+}
+
+.estado-badge--muerto {
+  background-color: var(--danger-100);
+  color: var(--danger-800);
+  border-color: var(--danger-border);
+}
+
+.estado-badge--descarte {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border-strong);
+}
+
+.load-more-wrap {
+  margin-top: 12px;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 28px 18px;
+}
+
+.empty-state__title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 850;
+}
+
+.empty-state__desc {
+  margin: 6px 0 0;
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+}
+
+.empty-state-inline {
+  padding: 18px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+/* Botón flotante "+ Nuevo animal" */
+.fab-new-animal {
+  position: fixed;
+  right: 14px;
+  bottom: calc(var(--bottomnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  z-index: 850;
+  min-height: 54px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid var(--green-900);
+  background-color: var(--green-700);
+  color: var(--text-inverse);
+  font-size: 0.95rem;
+  font-weight: 850;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 5px 16px rgba(9, 41, 24, 0.34);
+}
+
+.fab-new-animal:active {
+  background-color: var(--green-800);
+  transform: translateY(1px);
+}
+
+/* Formulario registro / edición */
+.form-input--xl {
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.form-textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.readonly-field {
+  min-height: 50px;
+  padding: 10px 12px;
+  background-color: var(--bg-sunken);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.segmented-group {
+  display: grid;
+  gap: 8px;
+}
+
+.segmented-group--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.segmented-group--3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.segmented-btn,
+.segmented-radio {
+  min-height: 50px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.96rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.segmented-btn.is-active {
+  background-color: var(--green-700);
+  border-color: var(--green-900);
+  color: var(--text-inverse);
+}
+
+.segmented-radio input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--danger-700);
+  margin: 0;
+}
+
+.segmented-radio:has(input:checked) {
+  background-color: var(--danger-100);
+  border-color: var(--danger-700);
+  color: var(--danger-800);
+}
+
+/* Advertencias de chapeta duplicada / confirmación */
+.warning-box {
+  margin-top: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 2px solid #C99B63;
+  background-color: var(--earth-100);
+  color: var(--earth-800);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.warning-box--action {
+  margin-top: 14px;
+}
+
+.warning-box__confirmed {
+  display: block;
+  margin-top: 4px;
+  color: var(--ok-700);
+  font-weight: 800;
+}
+
+/* Ranuras de carga de hasta 3 fotos */
+.photo-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+
+@media (max-width: 479px) {
+  .photo-slots-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.photo-slot {
+  background-color: var(--bg-sunken);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.photo-slot--filled {
+  border-style: solid;
+  border-color: var(--green-700);
+  background-color: #FFFFFF;
+}
+
+.photo-slot--busy {
+  border-color: var(--earth-700);
+  background-color: var(--earth-100);
+}
+
+.photo-slot__title {
+  font-size: 0.8rem;
+  font-weight: 850;
+  color: var(--text-primary);
+}
+
+.photo-slot__drop,
+.photo-slot__placeholder {
+  min-height: 110px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 750;
+  color: var(--green-800);
+  cursor: pointer;
+}
+
+.photo-slot__preview-btn {
+  padding: 0;
+  border: 1.5px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background-color: var(--bg-sunken);
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  display: block;
+}
+
+.photo-slot__preview-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-slot__meta {
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.photo-slot__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.photo-slot__btn {
+  padding: 6px 6px;
+  font-size: 0.78rem;
+  min-height: 40px;
+}
+
+/* Ficha detallada del animal */
+.ficha-topbar {
+  margin-bottom: 12px;
+}
+
+.ficha-hero__chapeta {
+  display: inline-block;
+  font-size: 0.84rem;
+  font-weight: 900;
+  font-family: var(--font-mono);
+  padding: 3px 9px;
+  border-radius: 6px;
+  background-color: var(--green-700);
+  color: var(--text-inverse);
+}
+
+.ficha-hero__nombre {
+  margin: 6px 0 0;
+  font-size: 1.5rem;
+  font-weight: 900;
+  line-height: 1.15;
+}
+
+.ficha-gallery-wrap {
+  margin-top: 14px;
+}
+
+.ficha-gallery {
+  display: grid;
+  gap: 8px;
+}
+
+.ficha-gallery--count-1 {
+  grid-template-columns: 1fr;
+}
+
+.ficha-gallery--count-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ficha-gallery--count-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.ficha-gallery__item {
+  position: relative;
+  padding: 0;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background-color: var(--bg-sunken);
+  aspect-ratio: 4 / 3;
+}
+
+.ficha-gallery--count-1 .ficha-gallery__item {
+  max-height: 280px;
+  width: 100%;
+}
+
+.ficha-gallery__item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ficha-gallery__tag {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: rgba(18, 24, 18, 0.78);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.ficha-gallery-empty {
+  min-height: 118px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border-strong);
+  background-color: var(--bg-sunken);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.ficha-actions-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (min-width: 520px) {
+  .ficha-actions-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.inline-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-sunken);
+  border: 2px solid var(--border-strong);
+  display: grid;
+  gap: 8px;
+}
+
+.inline-panel__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 850;
+}
+
+.baja-summary-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--earth-100);
+  border: 2px solid #C99B63;
+  color: var(--earth-800);
+  font-size: 0.92rem;
+  display: grid;
+  gap: 4px;
+}
+
+.ficha-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ficha-tab {
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.ficha-tab.is-active {
+  background-color: var(--green-700);
+  border-color: var(--green-900);
+  color: var(--text-inverse);
+}
+
+.spec-list__val--strong {
+  font-weight: 900;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+}
+
+.spec-list__val--prose {
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  color: var(--text-primary);
+}
+
+/* Lightbox de pantalla completa */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  background-color: rgba(12, 16, 12, 0.96);
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+}
+
+.lightbox[hidden] {
+  display: none !important;
+}
+
+.lightbox__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.lightbox__caption {
+  font-size: 0.9rem;
+  font-weight: 750;
+  color: #F4F3EC;
+}
+
+.lightbox__close-btn {
+  min-height: 48px;
+  padding: 8px 16px;
+  flex-shrink: 0;
+}
+
+.lightbox__stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lightbox__img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.lightbox__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.lightbox__counter {
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bajas / Ventas */
+.baja-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+@media (min-width: 520px) {
+  .baja-metrics {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.sales-total-bar {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--ok-100);
+  border: 1.5px solid var(--ok-border);
+  color: var(--green-900);
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.baja-card {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin-bottom: 10px;
+}
+
+.baja-card__motivo {
+  margin: 8px 0 0;
+  font-size: 0.92rem;
+  color: var(--text-primary);
+}
+
+/* Grupos y lotes + Movimiento masivo */
+.inline-add-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.inline-add-row .form-input {
+  flex: 1;
+}
+
+.lotes-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.lote-card {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.lote-card--editing {
+  padding: 14px;
+  border-color: var(--green-700);
+  border-width: 2px;
+}
+
+.lote-card--muted {
+  border-style: dashed;
+  background-color: #FCF9F4;
+}
+
+.lote-card__main {
+  width: 100%;
+  min-height: 70px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+
+.lote-card__main:active {
+  background-color: var(--green-100);
+}
+
+.lote-card__name {
+  display: block;
+  font-size: 1.08rem;
+  font-weight: 850;
+}
+
+.lote-card__hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.lote-card__count {
+  text-align: right;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lote-card__count strong {
+  display: block;
+  font-size: 1.65rem;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--green-700);
+}
+
+.lote-card__count span {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.lote-card__actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  background-color: var(--bg-sunken);
+}
+
+.bulk-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.bulk-toolbar__count {
+  font-size: 0.94rem;
+  font-weight: 850;
+  color: var(--green-900);
+}
+
+.bulk-toolbar__btns {
+  display: flex;
+  gap: 6px;
+}
+
+.bulk-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+}
+
+.bulk-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.bulk-row:last-child {
+  border-bottom: 0;
+}
+
+.bulk-row.is-selected {
+  background-color: var(--green-100);
+}
+
+.bulk-row__check {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  accent-color: var(--green-700);
+  margin: 0;
+}
+
+.bulk-row__info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bulk-row__title {
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.bulk-row__sub {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+

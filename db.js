@@ -740,6 +740,186 @@
     });
   }
 
+  /**
+   * Consulta registros por un índice existente del object store.
+   * En almacenes operativos filtra borrados lógicos salvo { includeDeleted: true }.
+   */
+  async function getByIndex(storeName, indexName, key, options = {}) {
+    const def = assertValidStore(storeName);
+    if (!def.indices.includes(indexName)) {
+      throw new Error(`Índice desconocido "${indexName}" en "${storeName}".`);
+    }
+    const includeDeleted = Boolean(options && options.includeDeleted);
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const index = store.index(indexName);
+      const req = index.getAll(key);
+      let records = [];
+
+      req.onsuccess = () => {
+        records = Array.isArray(req.result) ? req.result : [];
+      };
+
+      tx.oncomplete = () => {
+        if (def.operational && !includeDeleted) {
+          resolve(records.filter((item) => item && item.deleted !== true));
+        } else {
+          resolve(records);
+        }
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error consultando índice "${indexName}" en "${storeName}": ${tx.error ? tx.error.message : 'fallo'}`));
+      };
+
+      tx.onabort = () => {
+        reject(new Error(`Consulta por índice abortada en "${storeName}": ${tx.error ? tx.error.message : 'abortada'}`));
+      };
+    });
+  }
+
+  /**
+   * Inserta o actualiza múltiples registros en una sola transacción atómica.
+   * Conserva exactamente las reglas de metadatos de put().
+   */
+  async function putMany(storeName, records, options = {}) {
+    const def = assertValidStore(storeName);
+    if (!Array.isArray(records)) {
+      throw new Error(`putMany en "${storeName}" requiere una lista (array) de registros.`);
+    }
+    if (records.length === 0) {
+      return [];
+    }
+
+    const preserveTimestamps = Boolean(options && options.preserveTimestamps);
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const savedRecords = new Array(records.length);
+
+      try {
+        records.forEach((data, idx) => {
+          if (!isPlainObject(data)) {
+            throw new Error(`Registro inválido en posición ${idx + 1} para "${storeName}".`);
+          }
+
+          if (def.operational) {
+            const id = (typeof data.id === 'string' && data.id.trim() !== '')
+              ? data.id.trim()
+              : generateUUIDv4();
+
+            const getReq = store.get(id);
+            getReq.onsuccess = () => {
+              const existing = getReq.result || null;
+              const createdAt = (existing && isValidISODate(existing.created_at))
+                ? existing.created_at
+                : (isValidISODate(data.created_at) ? data.created_at : nowISO);
+
+              const updatedAt = (preserveTimestamps && isValidISODate(data.updated_at))
+                ? data.updated_at
+                : nowISO;
+
+              const deleted = typeof data.deleted === 'boolean'
+                ? data.deleted
+                : (existing && typeof existing.deleted === 'boolean' ? existing.deleted : false);
+
+              const savedRecord = Object.assign({}, existing || {}, data, {
+                id,
+                created_at: createdAt,
+                updated_at: updatedAt,
+                deleted
+              });
+
+              savedRecords[idx] = savedRecord;
+              store.put(savedRecord);
+            };
+          } else {
+            const clave = typeof data.clave === 'string' ? data.clave.trim() : '';
+            if (!clave) {
+              throw new Error(`Registro en "config" (posición ${idx + 1}) requiere "clave" no vacía.`);
+            }
+
+            const getReq = store.get(clave);
+            getReq.onsuccess = () => {
+              const existing = getReq.result || null;
+              const createdAt = (existing && isValidISODate(existing.created_at))
+                ? existing.created_at
+                : (isValidISODate(data.created_at) ? data.created_at : nowISO);
+
+              const updatedAt = (preserveTimestamps && isValidISODate(data.updated_at))
+                ? data.updated_at
+                : nowISO;
+
+              const savedRecord = Object.assign({}, existing || {}, data, {
+                clave,
+                created_at: createdAt,
+                updated_at: updatedAt
+              });
+
+              savedRecords[idx] = savedRecord;
+              store.put(savedRecord);
+            };
+          }
+        });
+      } catch (err) {
+        tx.abort();
+        reject(err);
+        return;
+      }
+
+      tx.oncomplete = () => {
+        resolve(savedRecords);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error guardando lote en "${storeName}": ${tx.error ? tx.error.message : 'transacción fallida'}`));
+      };
+
+      tx.onabort = () => {
+        if (tx.error) {
+          reject(new Error(`Escritura por lote abortada en "${storeName}": ${tx.error.message}`));
+        }
+      };
+    });
+  }
+
+  /**
+   * Elimina físicamente una fotografía del store binario local "fotos" (excluido de respaldos JSON).
+   * Restringida exclusivamente a "fotos" para liberar espacio real de Blobs.
+   */
+  async function deletePhoto(photoId) {
+    if (typeof photoId !== 'string' || photoId.trim() === '') {
+      throw new Error('Se requiere un "id" válido para eliminar una foto.');
+    }
+
+    const db = await openDB();
+    const targetId = photoId.trim();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('fotos', 'readwrite');
+      const store = tx.objectStore('fotos');
+      store.delete(targetId);
+
+      tx.oncomplete = () => {
+        resolve(true);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error eliminando foto [${targetId}]: ${tx.error ? tx.error.message : 'fallo'}`));
+      };
+
+      tx.onabort = () => {
+        reject(new Error(`Eliminación de foto abortada [${targetId}]: ${tx.error ? tx.error.message : 'abortada'}`));
+      };
+    });
+  }
+
   global.CG_DB = Object.freeze({
     DB_NAME,
     DB_VERSION,
@@ -751,8 +931,11 @@
     openDB,
     getAll,
     getById,
+    getByIndex,
     put,
+    putMany,
     softDelete,
+    deletePhoto,
     getConfigValue,
     setConfigValue,
     getDatabaseStats,
