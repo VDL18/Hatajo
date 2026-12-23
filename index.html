@@ -4,6 +4,27 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#175434">
+  <script>
+    (function () {
+      'use strict';
+      var THEME_COLORS = {
+        pradera: '#175434',
+        tierra: '#7A3E1D',
+        azul: '#1B4965',
+        oscuro: '#111714'
+      };
+      var saved = 'pradera';
+      try {
+        var raw = window.localStorage && window.localStorage.getItem('control_ganadero_theme');
+        if (raw && Object.prototype.hasOwnProperty.call(THEME_COLORS, raw)) {
+          saved = raw;
+        }
+      } catch (_e) { /* noop */ }
+      document.documentElement.setAttribute('data-theme', saved);
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', THEME_COLORS[saved]);
+    })();
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ControlGanadero">
@@ -346,6 +367,28 @@
       </div>
     </div>
 
+    <div class="drawer__theme-section" role="group" aria-label="Tema de colores">
+      <span class="drawer__theme-label">Tema de colores</span>
+      <div class="theme-picker-grid theme-picker-grid--compact">
+        <button type="button" class="theme-option theme-option--compact" data-theme-choice="pradera" aria-pressed="false">
+          <span class="theme-swatch theme-swatch--pradera" aria-hidden="true"></span>
+          <span class="theme-option__name">Pradera</span>
+        </button>
+        <button type="button" class="theme-option theme-option--compact" data-theme-choice="tierra" aria-pressed="false">
+          <span class="theme-swatch theme-swatch--tierra" aria-hidden="true"></span>
+          <span class="theme-option__name">Tierra</span>
+        </button>
+        <button type="button" class="theme-option theme-option--compact" data-theme-choice="azul" aria-pressed="false">
+          <span class="theme-swatch theme-swatch--azul" aria-hidden="true"></span>
+          <span class="theme-option__name">Azul</span>
+        </button>
+        <button type="button" class="theme-option theme-option--compact" data-theme-choice="oscuro" aria-pressed="false">
+          <span class="theme-swatch theme-swatch--oscuro" aria-hidden="true"></span>
+          <span class="theme-option__name">Oscuro</span>
+        </button>
+      </div>
+    </div>
+
     <div class="drawer__footer">
       <span id="drawer-sw-status">Verificando caché offline…</span>
       <span>ControlGanaderoDB v1</span>
@@ -354,7 +397,7 @@
 
   <!-- Área principal de vistas dinámicas sin recarga -->
   <main id="app-main" class="main-container">
-    <nav id="module-subnav" class="subnav-strip" aria-label="Subsecciones del módulo actual"></nav>
+    <nav id="module-subnav" class="module-subnav" aria-label="Subsecciones del módulo actual"></nav>
     <section id="view-outlet" aria-live="polite">
       <div class="field-card">
         <h1 class="view-header__title">Iniciando Control Ganadero…</h1>

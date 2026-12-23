@@ -88,6 +88,7 @@
     filterCategoria: 'Todas',
     filterLote: 'Todos',
     showInactive: false,
+    filtersPanelOpen: false,
     visibleLimit: LIST_PAGE_SIZE,
 
     // Ficha detallada
@@ -114,6 +115,7 @@
     // Bajas / Ventas
     bajaFilterType: 'Todas',
     bajaSearch: '',
+    bajasFiltersOpen: false,
     showNewBajaForm: false,
     confirmReactivateId: null,
     bajaNotice: '',
@@ -124,6 +126,7 @@
     bulkSearch: '',
     bulkDestLote: '',
     bulkSelectedIds: new Set(),
+    lotesNewPanelOpen: false,
     renamingLote: null,
     lotesNotice: '',
     lotesError: ''
@@ -971,20 +974,24 @@
     `;
   }
 
+  function getActiveListFiltersCount() {
+    let count = 0;
+    if (state.filterCategoria !== 'Todas') count += 1;
+    if (state.filterLote !== 'Todos') count += 1;
+    if (state.showInactive) count += 1;
+    return count;
+  }
+
   function renderListaResultsInner() {
     const { matched, totalActive, totalInactive } = getFilteredAnimalsForList();
     const slice = matched.slice(0, state.visibleLimit);
     const remaining = Math.max(0, matched.length - slice.length);
+    const activeFiltersCount = getActiveListFiltersCount();
 
-    const hasFilters = Boolean(
-      state.searchQuery.trim() ||
-      state.filterCategoria !== 'Todas' ||
-      state.filterLote !== 'Todos' ||
-      state.showInactive
-    );
+    const hasFilters = Boolean(state.searchQuery.trim() || activeFiltersCount > 0);
 
     const countText = state.showInactive
-      ? `Mostrando <strong>${matched.length}</strong> (${totalActive} activos en hato · incluye bajas)`
+      ? `Mostrando <strong>${matched.length}</strong> (${totalActive} activos · con bajas)`
       : `Mostrando <strong>${matched.length}</strong> de <strong>${totalActive}</strong> activos`;
 
     let cardsHTML = '';
@@ -992,10 +999,7 @@
       cardsHTML = `
         <div class="field-card empty-state">
           <h2 class="empty-state__title">Aún no hay animales registrados</h2>
-          <p class="empty-state__desc">Registre su primer bovino con chapeta, categoría, lote y hasta 3 fotos comprimidas offline.</p>
-          <div class="btn-row" style="justify-content:center;">
-            <button type="button" class="btn btn--primary" data-action="goto-new-animal">+ Nuevo animal</button>
-          </div>
+          <p class="empty-state__desc">Toque <strong>+ Nuevo animal</strong> en la parte superior para registrar su primer bovino con chapeta, categoría, lote y hasta 3 fotos comprimidas offline.</p>
         </div>
       `;
     } else if (matched.length === 0) {
@@ -1006,7 +1010,7 @@
             No se encontraron animales con los filtros actuales${!state.showInactive && totalInactive > 0 ? `. Hay ${totalInactive} inactivo(s) oculto(s).` : '.'}
           </p>
           <div class="btn-row" style="justify-content:center;">
-            <button type="button" class="btn btn--secondary" data-action="clear-list-filters">Limpiar filtros</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-action="clear-list-filters">Limpiar filtros</button>
           </div>
         </div>
       `;
@@ -1025,18 +1029,24 @@
       `;
     }
 
-    return { countText, hasFilters, cardsHTML, totalInactive };
+    return { countText, hasFilters, activeFiltersCount, cardsHTML, totalInactive };
   }
 
   function updateListResultsInPlace() {
     const countEl = document.getElementById('hato-count-text');
     const clearBtn = document.getElementById('btn-clear-hato-filters');
+    const toggleBtn = document.getElementById('btn-toggle-hato-filters');
+    const toggleLabel = document.getElementById('hato-filters-btn-label');
+    const inactiveLabel = document.getElementById('label-show-inactive');
     const listWrap = document.getElementById('hato-cards-list');
     if (!countEl || !listWrap) return;
 
-    const { countText, hasFilters, cardsHTML } = renderListaResultsInner();
+    const { countText, hasFilters, activeFiltersCount, cardsHTML, totalInactive } = renderListaResultsInner();
     countEl.innerHTML = countText;
     if (clearBtn) clearBtn.hidden = !hasFilters;
+    if (toggleBtn) toggleBtn.classList.toggle('tiene-activos', activeFiltersCount > 0);
+    if (toggleLabel) toggleLabel.textContent = activeFiltersCount > 0 ? `Filtros (${activeFiltersCount})` : 'Filtros';
+    if (inactiveLabel) inactiveLabel.textContent = `Mostrar también inactivos (${totalInactive})`;
     listWrap.innerHTML = cardsHTML;
     setupListSentinelObserver();
   }
@@ -1069,37 +1079,37 @@
   function renderListaView() {
     const effectiveLotes = getEffectiveLotes();
     const { sinLote } = getActiveCountsByLote();
-    const { countText, hasFilters, cardsHTML, totalInactive } = renderListaResultsInner();
+    const { countText, hasFilters, activeFiltersCount, cardsHTML, totalInactive } = renderListaResultsInner();
 
-    const categoryChips = ['Todas'].concat(ALL_CATEGORIES).map((cat) => {
-      const active = state.filterCategoria === cat;
-      return `<button type="button" class="filter-chip${active ? ' is-active' : ''}" data-filter-cat="${esc(cat)}" aria-pressed="${active ? 'true' : 'false'}">${esc(cat)}</button>`;
+    const categoryOptions = ['Todas'].concat(ALL_CATEGORIES).map((cat) => {
+      const label = cat === 'Todas' ? 'Todas las categorías' : cat;
+      return `<option value="${esc(cat)}"${state.filterCategoria === cat ? ' selected' : ''}>${esc(label)}</option>`;
     }).join('');
 
-    const loteChipsArr = [
+    const loteOptionsArr = [
       { value: 'Todos', label: 'Todos los lotes' },
       ...effectiveLotes.map((name) => ({ value: name, label: name }))
     ];
     if (sinLote > 0 || state.filterLote === SIN_LOTE_FILTER_TOKEN) {
-      loteChipsArr.push({ value: SIN_LOTE_FILTER_TOKEN, label: 'Sin lote' });
+      loteOptionsArr.push({ value: SIN_LOTE_FILTER_TOKEN, label: 'Sin lote asignado' });
     }
-    const loteChips = loteChipsArr.map((item) => {
-      const active = state.filterLote === item.value;
-      return `<button type="button" class="filter-chip${active ? ' is-active' : ''}" data-filter-lote="${esc(item.value)}" aria-pressed="${active ? 'true' : 'false'}">${esc(item.label)}</button>`;
-    }).join('');
+    const loteOptions = loteOptionsArr.map((item) => (
+      `<option value="${esc(item.value)}"${state.filterLote === item.value ? ' selected' : ''}>${esc(item.label)}</option>`
+    )).join('');
+
+    const filtrosBtnLabel = activeFiltersCount > 0 ? `Filtros (${activeFiltersCount})` : 'Filtros';
 
     return `
-      <header class="view-header hato-header-row">
-        <div>
-          <span class="view-header__kicker">Hato (Inventario)</span>
+      <header class="view-header hato-header-row--compact">
+        <div class="hato-header-row__title-wrap">
           <h1 class="view-header__title">Lista y buscador</h1>
         </div>
-        <button type="button" id="btn-top-nuevo-animal" class="btn btn--primary" data-action="goto-new-animal">
+        <button type="button" id="btn-top-nuevo-animal" class="btn btn--primary btn--sm" data-action="goto-new-animal">
           <span>+ Nuevo animal</span>
         </button>
       </header>
 
-      <div class="search-box">
+      <div class="search-box search-box--compact">
         <svg class="search-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -1116,40 +1126,52 @@
         <button type="button" id="btn-clear-search" class="search-box__clear" aria-label="Limpiar búsqueda" ${state.searchQuery ? '' : 'hidden'}>✕</button>
       </div>
 
-      <div class="filter-section">
-        <span class="filter-section__label">Categoría</span>
-        <div class="filter-strip" id="strip-filter-cat" role="group" aria-label="Filtrar por categoría">
-          ${categoryChips}
-        </div>
+      <div class="barra-herramientas">
+        <div id="hato-count-text" class="barra-herramientas__conteo">${countText}</div>
+        <button
+          type="button"
+          id="btn-toggle-hato-filters"
+          class="btn-desplegable${activeFiltersCount > 0 ? ' tiene-activos' : ''}"
+          aria-expanded="${state.filtersPanelOpen ? 'true' : 'false'}"
+          aria-controls="hato-filters-panel"
+        >
+          <span id="hato-filters-btn-label">${esc(filtrosBtnLabel)}</span>
+          <span class="btn-desplegable__flecha" aria-hidden="true">▼</span>
+        </button>
       </div>
 
-      <div class="filter-section">
-        <span class="filter-section__label">Lote</span>
-        <div class="filter-strip" id="strip-filter-lote" role="group" aria-label="Filtrar por lote">
-          ${loteChips}
+      <section id="hato-filters-panel" class="panel-desplegable" aria-label="Filtros del hato"${state.filtersPanelOpen ? '' : ' hidden'}>
+        <div class="panel-desplegable__header">
+          <h2 class="panel-desplegable__titulo">Filtros del hato</h2>
+          <button type="button" id="btn-clear-hato-filters" class="btn-link panel-desplegable__limpiar" data-action="clear-list-filters"${hasFilters ? '' : ' hidden'}>Limpiar</button>
         </div>
-      </div>
 
-      <div class="hato-count-bar">
-        <div id="hato-count-text" class="hato-count-bar__text">${countText}</div>
-        <div class="hato-count-bar__controls">
-          <label class="toggle-chip${state.showInactive ? ' is-checked' : ''}" for="toggle-show-inactive">
-            <input type="checkbox" id="toggle-show-inactive" ${state.showInactive ? 'checked' : ''}>
-            <span>Ver también inactivos (${totalInactive})</span>
+        <div class="panel-desplegable__grid">
+          <div class="panel-desplegable__campo">
+            <label class="panel-desplegable__label" for="select-filter-cat">Categoría</label>
+            <select id="select-filter-cat" class="form-input form-select panel-desplegable__select">
+              ${categoryOptions}
+            </select>
+          </div>
+
+          <div class="panel-desplegable__campo">
+            <label class="panel-desplegable__label" for="select-filter-lote">Lote</label>
+            <select id="select-filter-lote" class="form-input form-select panel-desplegable__select">
+              ${loteOptions}
+            </select>
+          </div>
+        </div>
+
+        <div class="panel-desplegable__footer">
+          <label class="switch-compacto" for="toggle-show-inactive">
+            <input type="checkbox" id="toggle-show-inactive" class="switch-compacto__input"${state.showInactive ? ' checked' : ''}>
+            <span class="switch-compacto__track" aria-hidden="true"></span>
+            <span id="label-show-inactive" class="switch-compacto__texto">Mostrar también inactivos (${totalInactive})</span>
           </label>
-          <button type="button" id="btn-clear-hato-filters" class="btn-link" data-action="clear-list-filters" ${hasFilters ? '' : 'hidden'}>Limpiar filtros</button>
         </div>
-      </div>
+      </section>
 
       <div id="hato-cards-list">${cardsHTML}</div>
-
-      <button type="button" id="fab-nuevo-animal" class="fab-new-animal" data-action="goto-new-animal" aria-label="Registrar nuevo animal">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true">
-          <line x1="12" y1="5" x2="12" y2="19"/>
-          <line x1="5" y1="12" x2="19" y2="12"/>
-        </svg>
-        <span>Nuevo animal</span>
-      </button>
     `;
   }
 
@@ -1319,7 +1341,7 @@
         <div class="form-grid form-grid--two" style="margin-top: 14px;">
           <div class="form-field">
             <label class="form-label" for="select-animal-raza">Raza / Cruce</label>
-            <select id="select-animal-raza" class="form-input">
+            <select id="select-animal-raza" class="form-input form-select">
               ${BREED_OPTIONS.map((b) => `<option value="${esc(b)}"${d.razaPreset === b ? ' selected' : ''}>${esc(b)}</option>`).join('')}
               <option value="Otra"${d.razaPreset === 'Otra' ? ' selected' : ''}>Otra (escribir)</option>
             </select>
@@ -1370,7 +1392,7 @@
         <div class="form-grid form-grid--two" style="margin-top: 14px;">
           <div class="form-field">
             <label class="form-label" for="select-animal-lote">Lote / Grupo</label>
-            <select id="select-animal-lote" class="form-input">
+            <select id="select-animal-lote" class="form-input form-select">
               <option value=""${!d.lote ? ' selected' : ''}>Sin lote asignado</option>
               ${loteOptions.map((l) => `<option value="${esc(l)}"${d.lote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
             </select>
@@ -1388,7 +1410,7 @@
         <div class="form-grid form-grid--two" style="margin-top: 14px;">
           <div class="form-field">
             <label class="form-label" for="select-animal-madre">Madre (opcional)</label>
-            <select id="select-animal-madre" class="form-input">
+            <select id="select-animal-madre" class="form-input form-select">
               <option value="">Elegir de hembras registradas…</option>
               ${femaleOptions.map((m) => {
                 const label = `#${m.chapeta}${m.nombre ? ` — ${m.nombre}` : ''}${m.estado !== 'Activo' ? ` (${m.estado})` : ''}`;
@@ -1407,7 +1429,7 @@
 
           <div class="form-field">
             <label class="form-label" for="select-animal-padre">Padre (opcional)</label>
-            <select id="select-animal-padre" class="form-input">
+            <select id="select-animal-padre" class="form-input form-select">
               <option value="">Elegir de machos registrados…</option>
               ${maleOptions.map((p) => {
                 const label = `#${p.chapeta}${p.nombre ? ` — ${p.nombre}` : ''}${p.estado !== 'Activo' ? ` (${p.estado})` : ''}`;
@@ -1481,7 +1503,7 @@
         ${showAnimalSelect ? `
           <div class="form-field" style="margin-top: 10px;">
             <label class="form-label" for="${esc(formIdPrefix)}-baja-animal">Animal activo *</label>
-            <select id="${esc(formIdPrefix)}-baja-animal" class="form-input" required>
+            <select id="${esc(formIdPrefix)}-baja-animal" class="form-input form-select" required>
               <option value="">Seleccione un animal activo…</option>
               ${activeAnimals.map((a) => (
                 `<option value="${esc(a.id)}">#${esc(a.chapeta)}${a.nombre ? ` — ${esc(a.nombre)}` : ''} · ${esc(a.categoria)}${a.lote ? ` · ${esc(a.lote)}` : ''}</option>`
@@ -1709,7 +1731,7 @@
         ${state.fichaInlinePanel === 'cambiar-lote' ? `
           <form id="ficha-lote-form" class="inline-panel">
             <label class="form-label" for="ficha-select-lote">Nuevo lote para #${esc(animal.chapeta)}</label>
-            <select id="ficha-select-lote" class="form-input">
+            <select id="ficha-select-lote" class="form-input form-select">
               <option value=""${!animal.lote ? ' selected' : ''}>Sin lote asignado</option>
               ${effectiveLotes.map((l) => `<option value="${esc(l)}"${animal.lote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
             </select>
@@ -1739,7 +1761,7 @@
      Vista 4 — Bajas / Ventas (hato-bajas)
      ======================================================================== */
 
-  function renderBajasListInner() {
+  function getBajasFilteredData() {
     const q = normalizeSearchText(state.bajaSearch);
     const typeFilter = state.bajaFilterType;
 
@@ -1757,6 +1779,16 @@
         return compareChapeta(x, y);
       });
 
+    const activeFiltersCount = typeFilter !== 'Todas' ? 1 : 0;
+    const hasFilters = Boolean(q || activeFiltersCount > 0);
+    const countText = `Mostrando <strong>${filtered.length}</strong> de <strong>${inactive.length}</strong> bajas`;
+
+    return { inactive, filtered, activeFiltersCount, hasFilters, countText };
+  }
+
+  function renderBajasListInner(precomputed) {
+    const { inactive, filtered } = precomputed || getBajasFilteredData();
+
     if (inactive.length === 0) {
       return `
         <div class="field-card empty-state">
@@ -1770,7 +1802,10 @@
       return `
         <div class="field-card empty-state">
           <h2 class="empty-state__title">Sin resultados en este filtro</h2>
-          <p class="empty-state__desc">Pruebe otra categoría de salida o limpie el texto de búsqueda.</p>
+          <p class="empty-state__desc">Pruebe otro tipo de salida o limpie el texto de búsqueda.</p>
+          <div class="btn-row" style="justify-content:center;">
+            <button type="button" class="btn btn--secondary btn--sm" data-action="clear-baja-filters">Limpiar filtros</button>
+          </div>
         </div>
       `;
     }
@@ -1807,8 +1842,8 @@
             </div>
           ` : `
             <div class="btn-row" style="margin-top:10px;">
-              <button type="button" class="btn btn--secondary" data-open-ficha-baja="${esc(a.id)}">Ver ficha</button>
-              <button type="button" class="btn btn--earth" data-ask-reactivate="${esc(a.id)}">Reactivar animal</button>
+              <button type="button" class="btn btn--secondary btn--sm" data-open-ficha-baja="${esc(a.id)}">Ver ficha</button>
+              <button type="button" class="btn btn--earth btn--sm" data-ask-reactivate="${esc(a.id)}">Reactivar animal</button>
             </div>
           `}
         </article>
@@ -1816,8 +1851,23 @@
     }).join('');
   }
 
+  function updateBajasResultsInPlace() {
+    const data = getBajasFilteredData();
+    const countEl = document.getElementById('bajas-count-text');
+    const toggleBtn = document.getElementById('btn-toggle-bajas-filters');
+    const toggleLabel = document.getElementById('bajas-filters-btn-label');
+    const clearBtn = document.getElementById('btn-clear-baja-filters');
+    const wrap = document.getElementById('bajas-list-wrap');
+    if (countEl) countEl.innerHTML = data.countText;
+    if (toggleBtn) toggleBtn.classList.toggle('tiene-activos', data.activeFiltersCount > 0);
+    if (toggleLabel) toggleLabel.textContent = data.activeFiltersCount > 0 ? `Filtros (${data.activeFiltersCount})` : 'Filtros';
+    if (clearBtn) clearBtn.hidden = !data.hasFilters;
+    if (wrap) wrap.innerHTML = renderBajasListInner(data);
+  }
+
   function renderBajasView() {
-    const inactive = state.animals.filter((a) => a.estado !== 'Activo');
+    const data = getBajasFilteredData();
+    const inactive = data.inactive;
     const activeCount = state.animals.length - inactive.length;
     const vendidas = inactive.filter((a) => a.estado === 'Vendido');
     const muertas = inactive.filter((a) => a.estado === 'Muerto').length;
@@ -1827,16 +1877,20 @@
       return Number.isFinite(n) && n > 0 ? acc + n : acc;
     }, 0);
 
+    const bajaOptions = ['Todas'].concat(BAJA_TYPES).map((t) => {
+      const label = t === 'Todas' ? 'Todos los tipos de salida' : t;
+      return `<option value="${esc(t)}"${state.bajaFilterType === t ? ' selected' : ''}>${esc(label)}</option>`;
+    }).join('');
+    const filtrosLabel = data.activeFiltersCount > 0 ? `Filtros (${data.activeFiltersCount})` : 'Filtros';
+
     return `
-      <header class="view-header hato-header-row">
-        <div>
-          <span class="view-header__kicker">Hato (Inventario)</span>
+      <header class="view-header hato-header-row--compact">
+        <div class="hato-header-row__title-wrap">
           <h1 class="view-header__title">Bajas / Ventas</h1>
-          <p class="view-header__desc">Historial completo sin borrado físico. Puede consultar la ficha o reactivar un animal en cualquier momento.</p>
         </div>
         ${activeCount > 0 ? `
-          <button type="button" class="btn btn--danger" id="btn-toggle-new-baja">
-            ${state.showNewBajaForm ? 'Cerrar formulario' : '+ Registrar baja'}
+          <button type="button" class="btn btn--danger btn--sm" id="btn-toggle-new-baja">
+            ${state.showNewBajaForm ? 'Cerrar' : '+ Registrar baja'}
           </button>
         ` : ''}
       </header>
@@ -1848,7 +1902,7 @@
       <div class="baja-metrics">
         <div class="metric-box">
           <span class="metric-box__num">${inactive.length}</span>
-          <span class="metric-box__label">Total bajas</span>
+          <span class="metric-box__label">Bajas</span>
         </div>
         <div class="metric-box metric-box--added">
           <span class="metric-box__num">${vendidas.length}</span>
@@ -1866,22 +1920,43 @@
 
       ${totalVentas > 0 ? `<div class="sales-total-bar">Total ventas registradas: <strong>${esc(formatCOP(totalVentas))}</strong></div>` : ''}
 
-      <div class="search-box" style="margin-top: 12px;">
+      <div class="search-box search-box--compact">
         <svg class="search-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
         <input type="search" id="input-baja-search" class="form-input search-box__input" placeholder="Buscar chapeta, nombre o motivo…" value="${esc(state.bajaSearch)}" aria-label="Buscar en bajas y ventas">
+        <button type="button" id="btn-clear-baja-search" class="search-box__clear" aria-label="Limpiar búsqueda de bajas"${state.bajaSearch ? '' : ' hidden'}>✕</button>
       </div>
 
-      <div class="filter-strip" id="strip-baja-filter" role="group" aria-label="Filtrar por tipo de baja" style="margin-bottom: 12px;">
-        ${['Todas'].concat(BAJA_TYPES).map((t) => {
-          const active = state.bajaFilterType === t;
-          return `<button type="button" class="filter-chip${active ? ' is-active' : ''}" data-baja-type="${esc(t)}" aria-pressed="${active ? 'true' : 'false'}">${esc(t)}</button>`;
-        }).join('')}
+      <div class="barra-herramientas">
+        <div id="bajas-count-text" class="barra-herramientas__conteo">${data.countText}</div>
+        <button
+          type="button"
+          id="btn-toggle-bajas-filters"
+          class="btn-desplegable${data.activeFiltersCount > 0 ? ' tiene-activos' : ''}"
+          aria-expanded="${state.bajasFiltersOpen ? 'true' : 'false'}"
+          aria-controls="bajas-filters-panel"
+        >
+          <span id="bajas-filters-btn-label">${esc(filtrosLabel)}</span>
+          <span class="btn-desplegable__flecha" aria-hidden="true">▼</span>
+        </button>
       </div>
 
-      <div id="bajas-list-wrap">${renderBajasListInner()}</div>
+      <section id="bajas-filters-panel" class="panel-desplegable" aria-label="Filtros de bajas y ventas"${state.bajasFiltersOpen ? '' : ' hidden'}>
+        <div class="panel-desplegable__header">
+          <h2 class="panel-desplegable__titulo">Filtros de salidas</h2>
+          <button type="button" id="btn-clear-baja-filters" class="btn-link panel-desplegable__limpiar" data-action="clear-baja-filters"${data.hasFilters ? '' : ' hidden'}>Limpiar</button>
+        </div>
+        <div class="panel-desplegable__campo">
+          <label class="panel-desplegable__label" for="select-baja-filter">Tipo de salida</label>
+          <select id="select-baja-filter" class="form-input form-select panel-desplegable__select">
+            ${bajaOptions}
+          </select>
+        </div>
+      </section>
+
+      <div id="bajas-list-wrap">${renderBajasListInner(data)}</div>
     `;
   }
 
@@ -2013,15 +2088,16 @@
       </div>
     ` : '';
 
+    const totalActivos = state.animals.filter((a) => a.estado === 'Activo').length;
+    const isNewLoteOpen = Boolean(state.lotesNewPanelOpen || state.lotesError);
+
     return `
-      <header class="view-header hato-header-row">
-        <div>
-          <span class="view-header__kicker">Hato (Inventario)</span>
+      <header class="view-header hato-header-row--compact">
+        <div class="hato-header-row__title-wrap">
           <h1 class="view-header__title">Grupos y lotes</h1>
-          <p class="view-header__desc">Organice el hato en lotes productivos. Los lotes se guardan en <code>config</code> y se incluyen en respaldos <code>.json</code>.</p>
         </div>
-        <button type="button" id="btn-toggle-bulk-mode" class="btn ${state.bulkMoveMode ? 'btn--secondary' : 'btn--earth'}">
-          ${state.bulkMoveMode ? 'Volver a lotes' : 'Mover varios animales'}
+        <button type="button" id="btn-toggle-bulk-mode" class="btn ${state.bulkMoveMode ? 'btn--secondary' : 'btn--earth'} btn--sm">
+          ${state.bulkMoveMode ? 'Volver a lotes' : 'Mover varios'}
         </button>
       </header>
 
@@ -2040,7 +2116,7 @@
           <div class="form-grid form-grid--two">
             <div class="form-field">
               <label class="form-label" for="bulk-source-lote">Mostrar animales de</label>
-              <select id="bulk-source-lote" class="form-input">
+              <select id="bulk-source-lote" class="form-input form-select">
                 <option value="Todos"${state.bulkSourceLote === 'Todos' ? ' selected' : ''}>Todos los activos</option>
                 ${effectiveLotes.map((l) => `<option value="${esc(l)}"${state.bulkSourceLote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
                 ${sinLote > 0 ? `<option value="${SIN_LOTE_FILTER_TOKEN}"${state.bulkSourceLote === SIN_LOTE_FILTER_TOKEN ? ' selected' : ''}>Sin lote asignado</option>` : ''}
@@ -2048,19 +2124,20 @@
             </div>
             <div class="form-field">
               <label class="form-label" for="bulk-dest-lote">Lote destino</label>
-              <select id="bulk-dest-lote" class="form-input">
+              <select id="bulk-dest-lote" class="form-input form-select">
                 ${state.lotes.map((l) => `<option value="${esc(l)}"${destDefault === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
                 <option value=""${destDefault === '' ? ' selected' : ''}>Sin lote asignado</option>
               </select>
             </div>
           </div>
 
-          <div class="search-box" style="margin-top: 12px;">
+          <div class="search-box search-box--compact" style="margin-top: 12px;">
             <svg class="search-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8"/>
               <line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input type="search" id="input-bulk-search" class="form-input search-box__input" placeholder="Filtrar por chapeta o nombre…" value="${esc(state.bulkSearch)}">
+            <input type="search" id="input-bulk-search" class="form-input search-box__input" placeholder="Filtrar por chapeta o nombre…" value="${esc(state.bulkSearch)}" aria-label="Filtrar animales para mover">
+            <button type="button" id="btn-clear-bulk-search" class="search-box__clear" aria-label="Limpiar búsqueda"${state.bulkSearch ? '' : ' hidden'}>✕</button>
           </div>
 
           <div class="bulk-toolbar">
@@ -2080,13 +2157,29 @@
           </div>
         </article>
       ` : `
-        <form id="form-new-lote" class="field-card">
-          <label class="form-label" for="input-new-lote-name">+ Crear nuevo lote</label>
-          <div class="inline-add-row">
-            <input type="text" id="input-new-lote-name" class="form-input" maxlength="60" placeholder="Ej. Destete, Engorde, Maternidad…" required>
-            <button type="submit" id="btn-add-lote" class="btn btn--primary">Crear</button>
-          </div>
-        </form>
+        <div class="barra-herramientas">
+          <div class="barra-herramientas__conteo"><strong>${state.lotes.length}</strong> ${state.lotes.length === 1 ? 'lote' : 'lotes'} · <strong>${totalActivos}</strong> ${totalActivos === 1 ? 'activo' : 'activos'}</div>
+          <button
+            type="button"
+            id="btn-toggle-new-lote"
+            class="btn-desplegable"
+            aria-expanded="${isNewLoteOpen ? 'true' : 'false'}"
+            aria-controls="lotes-new-panel"
+          >
+            <span>+ Nuevo lote</span>
+            <span class="btn-desplegable__flecha" aria-hidden="true">▼</span>
+          </button>
+        </div>
+
+        <section id="lotes-new-panel" class="panel-desplegable" aria-label="Crear nuevo lote"${isNewLoteOpen ? '' : ' hidden'}>
+          <form id="form-new-lote">
+            <label class="panel-desplegable__label" for="input-new-lote-name">Nombre del nuevo lote</label>
+            <div class="inline-add-row">
+              <input type="text" id="input-new-lote-name" class="form-input" maxlength="60" placeholder="Ej. Destete, Engorde, Maternidad…" required>
+              <button type="submit" id="btn-add-lote" class="btn btn--primary btn--sm">Crear</button>
+            </div>
+          </form>
+        </section>
 
         <div class="lotes-grid">
           ${loteCardsHTML}
@@ -2480,34 +2573,30 @@
       });
     }
 
-    const catStrip = outlet.querySelector('#strip-filter-cat');
-    if (catStrip) {
-      catStrip.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-filter-cat]');
-        if (!btn) return;
-        state.filterCategoria = btn.getAttribute('data-filter-cat') || 'Todas';
+    const toggleFiltersBtn = outlet.querySelector('#btn-toggle-hato-filters');
+    const filtersPanel = outlet.querySelector('#hato-filters-panel');
+    if (toggleFiltersBtn && filtersPanel) {
+      toggleFiltersBtn.addEventListener('click', () => {
+        state.filtersPanelOpen = !state.filtersPanelOpen;
+        toggleFiltersBtn.setAttribute('aria-expanded', state.filtersPanelOpen ? 'true' : 'false');
+        filtersPanel.hidden = !state.filtersPanelOpen;
+      });
+    }
+
+    const catSelect = outlet.querySelector('#select-filter-cat');
+    if (catSelect) {
+      catSelect.addEventListener('change', () => {
+        state.filterCategoria = catSelect.value || 'Todas';
         state.visibleLimit = LIST_PAGE_SIZE;
-        catStrip.querySelectorAll('[data-filter-cat]').forEach((el) => {
-          const active = el.getAttribute('data-filter-cat') === state.filterCategoria;
-          el.classList.toggle('is-active', active);
-          el.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
         updateListResultsInPlace();
       });
     }
 
-    const loteStrip = outlet.querySelector('#strip-filter-lote');
-    if (loteStrip) {
-      loteStrip.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-filter-lote]');
-        if (!btn) return;
-        state.filterLote = btn.getAttribute('data-filter-lote') || 'Todos';
+    const loteSelect = outlet.querySelector('#select-filter-lote');
+    if (loteSelect) {
+      loteSelect.addEventListener('change', () => {
+        state.filterLote = loteSelect.value || 'Todos';
         state.visibleLimit = LIST_PAGE_SIZE;
-        loteStrip.querySelectorAll('[data-filter-lote]').forEach((el) => {
-          const active = el.getAttribute('data-filter-lote') === state.filterLote;
-          el.classList.toggle('is-active', active);
-          el.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
         updateListResultsInPlace();
       });
     }
@@ -2517,8 +2606,6 @@
       toggleInactive.addEventListener('change', () => {
         state.showInactive = toggleInactive.checked;
         state.visibleLimit = LIST_PAGE_SIZE;
-        const label = toggleInactive.closest('.toggle-chip');
-        if (label) label.classList.toggle('is-checked', state.showInactive);
         updateListResultsInPlace();
       });
     }
@@ -2859,30 +2946,42 @@
     }
 
     const searchInput = outlet.querySelector('#input-baja-search');
+    const clearSearchBtn = outlet.querySelector('#btn-clear-baja-search');
     if (searchInput) {
       searchInput.addEventListener('input', () => {
         state.bajaSearch = searchInput.value;
+        if (clearSearchBtn) clearSearchBtn.hidden = !state.bajaSearch;
         if (bajaSearchDebounceTimer) clearTimeout(bajaSearchDebounceTimer);
-        bajaSearchDebounceTimer = setTimeout(() => {
-          const wrap = document.getElementById('bajas-list-wrap');
-          if (wrap) wrap.innerHTML = renderBajasListInner();
-        }, 60);
+        bajaSearchDebounceTimer = setTimeout(updateBajasResultsInPlace, 60);
+      });
+    }
+    if (clearSearchBtn) {
+      clearSearchBtn.addEventListener('click', () => {
+        state.bajaSearch = '';
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        clearSearchBtn.hidden = true;
+        updateBajasResultsInPlace();
       });
     }
 
-    const filterStrip = outlet.querySelector('#strip-baja-filter');
-    if (filterStrip) {
-      filterStrip.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-baja-type]');
-        if (!btn) return;
-        state.bajaFilterType = btn.getAttribute('data-baja-type') || 'Todas';
-        filterStrip.querySelectorAll('[data-baja-type]').forEach((el) => {
-          const active = el.getAttribute('data-baja-type') === state.bajaFilterType;
-          el.classList.toggle('is-active', active);
-          el.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-        const wrap = document.getElementById('bajas-list-wrap');
-        if (wrap) wrap.innerHTML = renderBajasListInner();
+    const toggleBajaFiltersBtn = outlet.querySelector('#btn-toggle-bajas-filters');
+    const bajaFiltersPanel = outlet.querySelector('#bajas-filters-panel');
+    if (toggleBajaFiltersBtn && bajaFiltersPanel) {
+      toggleBajaFiltersBtn.addEventListener('click', () => {
+        state.bajasFiltersOpen = !state.bajasFiltersOpen;
+        toggleBajaFiltersBtn.setAttribute('aria-expanded', state.bajasFiltersOpen ? 'true' : 'false');
+        bajaFiltersPanel.hidden = !state.bajasFiltersOpen;
+      });
+    }
+
+    const bajaSelect = outlet.querySelector('#select-baja-filter');
+    if (bajaSelect) {
+      bajaSelect.addEventListener('change', () => {
+        state.bajaFilterType = bajaSelect.value || 'Todas';
+        updateBajasResultsInPlace();
       });
     }
 
@@ -2890,6 +2989,13 @@
       if (e.target.closest('#btn-toggle-new-baja')) {
         state.showNewBajaForm = !state.showNewBajaForm;
         state.bajaNotice = '';
+        host.rerenderCurrentView(false);
+        return;
+      }
+
+      if (e.target.closest('[data-action="clear-baja-filters"]')) {
+        state.bajaSearch = '';
+        state.bajaFilterType = 'Todas';
         host.rerenderCurrentView(false);
         return;
       }
@@ -2939,6 +3045,21 @@
   }
 
   function bindLotesEvents(outlet) {
+    const toggleNewLoteBtn = outlet.querySelector('#btn-toggle-new-lote');
+    const newLotePanel = outlet.querySelector('#lotes-new-panel');
+    if (toggleNewLoteBtn && newLotePanel) {
+      toggleNewLoteBtn.addEventListener('click', () => {
+        state.lotesNewPanelOpen = newLotePanel.hidden;
+        if (!state.lotesNewPanelOpen) state.lotesError = '';
+        toggleNewLoteBtn.setAttribute('aria-expanded', state.lotesNewPanelOpen ? 'true' : 'false');
+        newLotePanel.hidden = !state.lotesNewPanelOpen;
+        if (state.lotesNewPanelOpen) {
+          const inp = outlet.querySelector('#input-new-lote-name');
+          if (inp) inp.focus();
+        }
+      });
+    }
+
     const newLoteForm = outlet.querySelector('#form-new-lote');
     if (newLoteForm) {
       newLoteForm.addEventListener('submit', async (e) => {
@@ -2949,12 +3070,14 @@
         const newName = input ? input.value.trim() : '';
         if (!newName) {
           state.lotesError = 'Escriba un nombre para el nuevo lote.';
+          state.lotesNewPanelOpen = true;
           host.rerenderCurrentView(false);
           return;
         }
         const exists = state.lotes.some((l) => normalizeSearchText(l) === normalizeSearchText(newName));
         if (exists) {
           state.lotesError = `Ya existe un lote con el nombre "${newName}".`;
+          state.lotesNewPanelOpen = true;
           host.rerenderCurrentView(false);
           return;
         }
@@ -2963,6 +3086,7 @@
           await DB.setConfigValue('lotes', updated);
           await reloadFromDB();
           await host.refreshStats();
+          state.lotesNewPanelOpen = false;
           state.lotesNotice = `Lote "${newName}" creado.`;
           host.rerenderCurrentView(false);
           host.showToast(`Lote "${newName}" agregado.`);
@@ -3044,14 +3168,28 @@
     }
 
     const bulkSearch = outlet.querySelector('#input-bulk-search');
+    const clearBulkSearch = outlet.querySelector('#btn-clear-bulk-search');
     if (bulkSearch) {
       bulkSearch.addEventListener('input', () => {
         state.bulkSearch = bulkSearch.value;
+        if (clearBulkSearch) clearBulkSearch.hidden = !state.bulkSearch;
         if (bulkSearchDebounceTimer) clearTimeout(bulkSearchDebounceTimer);
         bulkSearchDebounceTimer = setTimeout(() => {
           const wrap = document.getElementById('bulk-animals-list');
           if (wrap) wrap.innerHTML = renderBulkListInner();
         }, 60);
+      });
+    }
+    if (clearBulkSearch) {
+      clearBulkSearch.addEventListener('click', () => {
+        state.bulkSearch = '';
+        if (bulkSearch) {
+          bulkSearch.value = '';
+          bulkSearch.focus();
+        }
+        clearBulkSearch.hidden = true;
+        const wrap = document.getElementById('bulk-animals-list');
+        if (wrap) wrap.innerHTML = renderBulkListInner();
       });
     }
 

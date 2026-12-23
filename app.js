@@ -230,6 +230,42 @@
     }
   });
 
+  const THEME_STORAGE_KEY = 'control_ganadero_theme';
+
+  const THEMES = Object.freeze([
+    {
+      id: 'pradera',
+      name: 'Pradera',
+      desc: 'Claro verde campo',
+      themeColor: '#175434'
+    },
+    {
+      id: 'tierra',
+      name: 'Tierra',
+      desc: 'Arena y terracota',
+      themeColor: '#7A3E1D'
+    },
+    {
+      id: 'azul',
+      name: 'Azul',
+      desc: 'Gris azulado sobrio',
+      themeColor: '#1B4965'
+    },
+    {
+      id: 'oscuro',
+      name: 'Oscuro',
+      desc: 'Carbón nocturno',
+      themeColor: '#111714'
+    }
+  ]);
+
+  const THEME_BY_ID = Object.freeze(
+    THEMES.reduce((acc, t) => {
+      acc[t.id] = t;
+      return acc;
+    }, {})
+  );
+
   const state = {
     currentView: 'inicio-alertas',
     lastViewByModule: {
@@ -239,6 +275,7 @@
       manejo: 'manejo-pesajes',
       reportes: 'reportes-copias'
     },
+    currentTheme: 'pradera',
     fincaNombre: '',
     operadorNombre: '',
     configUpdatedAt: '',
@@ -322,6 +359,53 @@
       window.__cgReportError(err, context);
     } else {
       console.error(context, err);
+    }
+  }
+
+  /* ========================================================================
+     Sistema de 4 Temas de Color (persistido solo en localStorage)
+     ======================================================================== */
+
+  function getSavedTheme() {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (raw && Object.prototype.hasOwnProperty.call(THEME_BY_ID, raw)) {
+        return raw;
+      }
+    } catch (_e) { /* noop */ }
+    return 'pradera';
+  }
+
+  function syncThemeSelectorUI() {
+    document.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+      const choice = btn.getAttribute('data-theme-choice');
+      const isActive = choice === state.currentTheme;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+  }
+
+  function applyTheme(themeId, options = {}) {
+    const validId = Object.prototype.hasOwnProperty.call(THEME_BY_ID, themeId) ? themeId : 'pradera';
+    const theme = THEME_BY_ID[validId];
+    state.currentTheme = validId;
+
+    document.documentElement.setAttribute('data-theme', validId);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme.themeColor);
+    }
+
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(THEME_STORAGE_KEY, validId);
+      }
+    } catch (_e) { /* noop */ }
+
+    syncThemeSelectorUI();
+
+    if (options && options.notify) {
+      showToast(`Tema aplicado: ${theme.name}`);
     }
   }
 
@@ -528,13 +612,24 @@
       return;
     }
 
-    strip.innerHTML = mod.views
-      .map((vId) => {
-        const v = VIEWS[vId];
-        const isActive = vId === state.currentView;
-        return `<button type="button" id="pill-${escapeHTML(vId)}" class="subnav-pill${isActive ? ' is-active' : ''}" data-view="${escapeHTML(vId)}" aria-current="${isActive ? 'page' : 'false'}">${escapeHTML(v.shortTitle)}</button>`;
-      })
-      .join('');
+    const options = [];
+    if (state.currentView === 'hato-ficha') {
+      options.push(`<option value="hato-ficha" selected>Ficha del animal</option>`);
+    }
+    mod.views.forEach((vId) => {
+      const v = VIEWS[vId];
+      const isActive = vId === state.currentView;
+      options.push(`<option value="${escapeHTML(vId)}"${isActive ? ' selected' : ''}>${escapeHTML(v.title)}</option>`);
+    });
+
+    strip.innerHTML = `
+      <div class="module-subnav__inner">
+        <label class="module-subnav__label" for="select-module-subnav">${escapeHTML(mod.shortLabel)}</label>
+        <select id="select-module-subnav" class="form-input form-select module-subnav__select" aria-label="Subsección de ${escapeHTML(mod.label)}">
+          ${options.join('')}
+        </select>
+      </div>
+    `;
   }
 
   function renderStoreStatsGrid() {
@@ -618,6 +713,40 @@
         ${state.lastFincaNotice
           ? `<div id="finca-save-banner" class="status-banner status-banner--ok" role="status">${escapeHTML(state.lastFincaNotice)}</div>`
           : ''}
+      </article>
+    `;
+  }
+
+  function renderThemeSelectorCard() {
+    const itemsHTML = THEMES.map((t) => {
+      const isActive = t.id === state.currentTheme;
+      return `
+        <button
+          type="button"
+          class="theme-option${isActive ? ' is-active' : ''}"
+          data-theme-choice="${escapeHTML(t.id)}"
+          aria-pressed="${isActive ? 'true' : 'false'}"
+        >
+          <span class="theme-swatch theme-swatch--${escapeHTML(t.id)}" aria-hidden="true"></span>
+          <span class="theme-option__meta">
+            <span class="theme-option__name">${escapeHTML(t.name)}</span>
+            <span class="theme-option__desc">${escapeHTML(t.desc)}</span>
+          </span>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <article class="field-card">
+        <div class="field-card__header">
+          <div>
+            <h2 class="field-card__title">Tema de colores</h2>
+            <p class="field-card__subtitle">Se guarda solo en este teléfono (<code>localStorage</code>) y no interfiere al sincronizar respaldos <code>.json</code> con otro dispositivo.</p>
+          </div>
+        </div>
+        <div class="theme-picker-grid" role="group" aria-label="Seleccionar tema de colores">
+          ${itemsHTML}
+        </div>
       </article>
     `;
   }
@@ -738,6 +867,7 @@
       </header>
 
       ${renderFarmConfigCard()}
+      ${renderThemeSelectorCard()}
       ${renderExportImportCard('copias')}
 
       <article class="field-card">
@@ -781,6 +911,7 @@
       </article>
 
       ${renderFarmConfigCard()}
+      ${renderThemeSelectorCard()}
     `;
   }
 
@@ -982,6 +1113,15 @@
         if (target) navigateToView(target);
       });
     }
+
+    if (outlet) {
+      outlet.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const choice = btn.getAttribute('data-theme-choice');
+          if (choice) applyTheme(choice, { notify: true });
+        });
+      });
+    }
   }
 
   /* ========================================================================
@@ -1034,6 +1174,7 @@
     }
 
     updateNavigationActiveStates();
+    syncThemeSelectorUI();
     bindDynamicViewEvents();
 
     const fincaSuffix = state.fincaNombre.trim() || 'Control Ganadero';
@@ -1145,13 +1286,26 @@
       });
     });
 
-    // Tira horizontal de píldoras del módulo actual (delegación de eventos)
+    // Acceso rápido de tema de colores en el menú lateral
+    const navDrawer = document.getElementById('nav-drawer');
+    if (navDrawer) {
+      navDrawer.addEventListener('click', (event) => {
+        const themeBtn = event.target.closest('[data-theme-choice]');
+        if (!themeBtn) return;
+        const choice = themeBtn.getAttribute('data-theme-choice');
+        if (choice) {
+          applyTheme(choice, { notify: true });
+        }
+      });
+    }
+
+    // Selector desplegable compacto de subsecciones del módulo actual
     const subnavStrip = document.getElementById('module-subnav');
     if (subnavStrip) {
-      subnavStrip.addEventListener('click', (event) => {
-        const pill = event.target.closest('.subnav-pill[data-view]');
-        if (!pill) return;
-        const targetView = pill.getAttribute('data-view');
+      subnavStrip.addEventListener('change', (event) => {
+        const sel = event.target.closest('#select-module-subnav');
+        if (!sel) return;
+        const targetView = sel.value;
         if (targetView) {
           navigateToView(targetView);
         }
@@ -1210,6 +1364,7 @@
 
   async function bootstrap() {
     try {
+      applyTheme(getSavedTheme(), { notify: false });
       bindShellEvents();
       updateConnectionIndicator();
       registerServiceWorker();
