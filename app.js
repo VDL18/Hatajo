@@ -2007,12 +2007,15 @@
     } else if (top.type === 'drawer' && isDrawerOpen()) {
       closeDrawer(false, { syncHistory: true });
     } else {
+      let closeResult;
       try {
-        top.closeDOM({ fromPopState: false, syncHistory: true });
+        closeResult = top.closeDOM({ fromPopState: false, syncHistory: true });
       } catch (_e) { /* noop */ }
-      const stillIdx = overlayStack.indexOf(top);
-      if (stillIdx >= 0) {
-        overlayStack.splice(stillIdx, 1);
+      if (closeResult !== false) {
+        const stillIdx = overlayStack.indexOf(top);
+        if (stillIdx >= 0) {
+          overlayStack.splice(stillIdx, 1);
+        }
       }
     }
   }
@@ -2356,6 +2359,19 @@
       }
 
       // Paso D: Historial normal
+      const pushedOverlaysCount = overlayStack.reduce((acc, item) => acc + (item.historyPushed ? 1 : 0), 0);
+      if (pushedOverlaysCount > 1) {
+        closeAllOverlaysSilently();
+        unwindOverlayHistoryAndRun(pushedOverlaysCount - 1, () => {
+          navigateToView(viewId, Object.assign({}, options, {
+            replace: true,
+            skipDirtyCheck: true,
+            params: nextParams
+          }));
+        });
+        return;
+      }
+
       const targetMod = resolveModuleForView(viewId);
       if (targetMod && typeof targetMod.onBeforeEnter === 'function') {
         targetMod.onBeforeEnter(viewId, nextParams, options);
@@ -2477,11 +2493,12 @@
       }
 
       if (task.type === 'overlay-sync') {
+        const currentTopOverlay = overlayStack.length > 0 ? overlayStack[overlayStack.length - 1].type : null;
         if (
           targetState &&
-          !targetState.overlay &&
           serializeRouteKey(targetState.view, targetState.params) ===
-            serializeRouteKey(state.currentView, state.currentParams)
+            serializeRouteKey(state.currentView, state.currentParams) &&
+          (!targetState.overlay || targetState.overlay === currentTopOverlay)
         ) {
           return;
         }
@@ -2502,9 +2519,6 @@
     // 2. Desapilar y cerrar solo la capa flotante superior
     if (overlayStack.length > 0) {
       const topOverlay = overlayStack.pop();
-      try {
-        topOverlay.closeDOM({ fromPopState: true });
-      } catch (_e) { /* noop */ }
       if (topOverlay.repushOnPop && topOverlay.repushState) {
         if (safePushState(topOverlay.repushState, topOverlay.repushHash)) {
           historySteps = topOverlay.repushState.depth;
@@ -2515,6 +2529,9 @@
       } else {
         historySteps = Math.max(0, historySteps - 1);
       }
+      try {
+        topOverlay.closeDOM({ fromPopState: true });
+      } catch (_e) { /* noop */ }
       return;
     }
 

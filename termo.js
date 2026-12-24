@@ -62,6 +62,7 @@
   const VACUUM_FACTOR = 1.6;
   const VACUUM_MIN_DEFICIT_CM = 3;
   const RATE_WINDOW_SIZE = 3;
+  const TERMO_PANEL_OVERLAY_TYPE = 'termo-panel';
 
   /* ========================================================================
      Estado Interno y Puente con app.js
@@ -387,7 +388,7 @@
         continue;
       }
 
-      if (days === null || days < MIN_DAYS_FOR_RATE) {
+      if (days === null || days < 0) {
         annotated.push({
           record: curr,
           nivelCm: currNivel,
@@ -420,7 +421,8 @@
       }
 
       const cleanDrop = Math.max(0, drop);
-      const dailyDrop = cleanDrop / days;
+      const effectiveDays = Math.max(1, days);
+      const dailyDrop = cleanDrop / effectiveDays;
       const expectedLevel = Math.max(0, prevNivel - days * expectedRate);
       const belowExpectedCm = expectedLevel - currNivel;
       const isVacuumAnomaly = (
@@ -470,6 +472,22 @@
           expectedLevel: round1(expectedLevel),
           status: 'anormal_manual',
           isAbnormal: true,
+          usedForRate: false
+        });
+        continue;
+      }
+
+      if (days < MIN_DAYS_FOR_RATE) {
+        annotated.push({
+          record: curr,
+          nivelCm: currNivel,
+          daysSincePrev: days,
+          dropCm: round1(cleanDrop),
+          dailyRate: null,
+          expectedRate,
+          expectedLevel: null,
+          status: 'menor_3d',
+          isAbnormal: false,
           usedForRate: false
         });
         continue;
@@ -778,6 +796,52 @@
     });
   }
 
+  function closeActivePanel(options = {}) {
+    discardUnsavedChanges();
+    if (!(options && options.fromPopState) && typeof host.notifyOverlayClosed === 'function') {
+      host.notifyOverlayClosed(TERMO_PANEL_OVERLAY_TYPE, {
+        syncHistory: !(options && options.syncHistory === false)
+      });
+    }
+    if (!options || options.rerender !== false) {
+      host.rerenderCurrentView(false);
+    }
+  }
+
+  function handleOverlayClose(options = {}) {
+    if (!state.activePanel) return true;
+    if (options && options.silent) {
+      discardUnsavedChanges();
+      return true;
+    }
+    const fromPopState = Boolean(options && options.fromPopState);
+    if (hasUnsavedChanges()) {
+      if (fromPopState && typeof host.pushOverlay === 'function') {
+        host.pushOverlay(TERMO_PANEL_OVERLAY_TYPE, handleOverlayClose);
+      }
+      if (typeof host.openConfirmModal === 'function') {
+        host.openConfirmModal({
+          pushHistory: true,
+          unwindBeforeLeave: true,
+          title: 'Cambios sin guardar',
+          message: 'Tienes cambios sin guardar. ¿Quieres descartarlos?',
+          stayLabel: 'Seguir editando',
+          leaveLabel: 'Descartar',
+          onLeave: () => {
+            closeActivePanel({ syncHistory: true, rerender: true });
+          }
+        });
+        return false;
+      }
+    }
+    closeActivePanel({
+      fromPopState,
+      syncHistory: !(options && options.syncHistory === false),
+      rerender: true
+    });
+    return true;
+  }
+
   function openPanel(panel, options = {}) {
     discardUnsavedChanges();
     state.termoNotice = '';
@@ -805,6 +869,9 @@
 
     if (state.activePanel && state.formDraft) {
       state.formInitialSnapshot = buildDraftSnapshot(state.activePanel, state.formDraft);
+    }
+    if (state.activePanel && typeof host.pushOverlay === 'function') {
+      host.pushOverlay(TERMO_PANEL_OVERLAY_TYPE, handleOverlayClose);
     }
     host.rerenderCurrentView(false);
     focusActivePanelFirstInput();
@@ -846,6 +913,7 @@
   function renderNitrogenoFormHTML() {
     const draft = state.formDraft || createNitroDraft(state.nitroEsRecarga);
     const isRecarga = Boolean(state.nitroEsRecarga);
+    const todayISO = getTodayLocalISO();
     return `
       <form id="form-termo-nitrogeno" class="inline-panel termo-form-panel" novalidate>
         <h3 class="inline-panel__title">${isRecarga ? 'Registrar recarga de nitrógeno' : 'Medir nivel con regla'}</h3>
@@ -880,6 +948,7 @@
               type="date"
               id="termo-nitro-fecha"
               class="form-input"
+              max="${esc(todayISO)}"
               value="${esc(draft.fecha)}"
               required
             >
@@ -1077,11 +1146,14 @@
     const alertsHTML = [];
     if (analysis.vacuumAlarmActive && analysis.vacuumAlarmDetail) {
       const d = analysis.vacuumAlarmDetail;
+      const daysLabel = d.days === 0
+        ? 'el mismo día'
+        : `en ${d.days} ${d.days === 1 ? 'día' : 'días'}`;
       alertsHTML.push(`
         <div class="termo-alert termo-alert--danger" role="alert">
           <strong>Posible pérdida de vacío del termo</strong>
           <div class="termo-alert__body">
-            El ${esc(formatDateDisplay(d.fecha))} cayó ${formatDecimal(d.dropCm, 1)} cm en ${d.days} días
+            El ${esc(formatDateDisplay(d.fecha))} cayó ${formatDecimal(d.dropCm, 1)} cm ${daysLabel}
             (${formatDecimal(d.dailyDrop, 2)} cm/día frente a ${formatDecimal(d.expectedRate, 2)} cm/día esperados),
             quedando ${formatDecimal(d.belowExpectedCm, 1)} cm por debajo de lo esperado (${formatDecimal(d.actualCm, 1)} cm vs ${formatDecimal(d.expectedLevel, 1)} cm).
             Esta alarma se mantiene hasta registrar una medición normal con regla.
@@ -1398,6 +1470,7 @@
   function renderMovFormHTML(lote, currentStock) {
     const draft = state.formDraft || createMovDraft();
     const preview = buildMovPreviewText(currentStock, draft);
+    const todayISO = getTodayLocalISO();
     const ops = [
       { value: 'merma', label: 'Merma (-)' },
       { value: 'entrada', label: 'Entrada (+)' },
@@ -1449,6 +1522,7 @@
               type="date"
               id="termo-mov-fecha"
               class="form-input"
+              max="${esc(todayISO)}"
               value="${esc(draft.fecha)}"
               required
             >
@@ -1759,7 +1833,16 @@
      Acciones de Guardado y Eliminación Lógica
      ======================================================================== */
 
+  function setSaveButtonDisabled(buttonId, disabled) {
+    if (typeof document === 'undefined' || !buttonId) return;
+    const btn = document.getElementById(buttonId);
+    if (btn) {
+      btn.disabled = Boolean(disabled);
+    }
+  }
+
   async function handleSaveLote(form) {
+    if (state.isSaving) return;
     syncDraftFromDOM();
     const d = state.formDraft;
     const toroNombre = String(d.toro_nombre || '').trim();
@@ -1824,12 +1907,14 @@
       record.id = state.editingLoteId;
     }
 
+    state.formError = '';
+    state.isSaving = true;
+    setSaveButtonDisabled('btn-save-termo-lote', true);
     try {
-      state.isSaving = true;
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
-      discardUnsavedChanges();
+      closeActivePanel({ rerender: false });
       state.termoNotice = isEditing ? `Lote "${toroNombre}" actualizado.` : `Lote "${toroNombre}" registrado.`;
       host.rerenderCurrentView(false);
       host.showToast(state.termoNotice);
@@ -1837,10 +1922,12 @@
       host.reportError(err, 'Error guardando lote de pajillas');
     } finally {
       state.isSaving = false;
+      setSaveButtonDisabled('btn-save-termo-lote', false);
     }
   }
 
   async function handleSaveMovimiento(form) {
+    if (state.isSaving) return;
     syncDraftFromDOM();
     const loteId = state.movLoteId || form.getAttribute('data-lote-id') || '';
     const lote = state.lotes.find((l) => l.id === loteId);
@@ -1860,6 +1947,11 @@
     const fecha = String(state.formDraft.fecha || '').trim();
     if (!parseLocalDateParts(fecha)) {
       state.formError = 'Ingrese una fecha válida.';
+      host.rerenderCurrentView(false);
+      return;
+    }
+    if (fecha > getTodayLocalISO()) {
+      state.formError = 'La fecha del movimiento no puede ser posterior a hoy.';
       host.rerenderCurrentView(false);
       return;
     }
@@ -1883,13 +1975,15 @@
       deleted: false
     };
 
+    state.formError = '';
+    state.isSaving = true;
+    setSaveButtonDisabled('btn-save-termo-mov', true);
     try {
-      state.isSaving = true;
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
       state.expandedLoteHistoryIds.add(lote.id);
-      discardUnsavedChanges();
+      closeActivePanel({ rerender: false });
       state.termoNotice = `Movimiento guardado (${parsed.signed > 0 ? '+' : ''}${parsed.signed}) en "${lote.toro_nombre}". Nuevo stock: ${check.resultingStock}.`;
       host.rerenderCurrentView(false);
       host.showToast(`Stock actualizado: ${check.resultingStock} pajilla(s).`);
@@ -1897,10 +1991,12 @@
       host.reportError(err, 'Error guardando movimiento de pajillas');
     } finally {
       state.isSaving = false;
+      setSaveButtonDisabled('btn-save-termo-mov', false);
     }
   }
 
   async function handleSaveNitrogeno() {
+    if (state.isSaving) return;
     syncDraftFromDOM();
     const d = state.formDraft;
     const rawNivel = String(d.nivel_cm || '').trim();
@@ -1916,6 +2012,11 @@
       host.rerenderCurrentView(false);
       return;
     }
+    if (fecha > getTodayLocalISO()) {
+      state.formError = 'La fecha de medición no puede ser posterior a hoy.';
+      host.rerenderCurrentView(false);
+      return;
+    }
 
     const esRecarga = Boolean(state.nitroEsRecarga);
     const record = {
@@ -1927,12 +2028,14 @@
       deleted: false
     };
 
+    state.formError = '';
+    state.isSaving = true;
+    setSaveButtonDisabled('btn-save-termo-nitro', true);
     try {
-      state.isSaving = true;
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
-      discardUnsavedChanges();
+      closeActivePanel({ rerender: false });
       state.nitroNotice = esRecarga
         ? `Recarga registrada: ${formatDecimal(record.nivel_cm, 1)} cm el ${formatDateDisplay(fecha)}.`
         : `Medición registrada: ${formatDecimal(record.nivel_cm, 1)} cm el ${formatDateDisplay(fecha)}.`;
@@ -1942,10 +2045,12 @@
       host.reportError(err, 'Error guardando medición de nitrógeno');
     } finally {
       state.isSaving = false;
+      setSaveButtonDisabled('btn-save-termo-nitro', false);
     }
   }
 
   async function handleSaveConfig() {
+    if (state.isSaving) return;
     syncDraftFromDOM();
     const d = state.formDraft;
     const minCm = Number(d.nitrogeno_min_cm);
@@ -1974,8 +2079,10 @@
       return;
     }
 
+    state.formError = '';
+    state.isSaving = true;
+    setSaveButtonDisabled('btn-save-termo-config', true);
     try {
-      state.isSaving = true;
       await DB.setReproConfig({
         nitrogeno_min_cm: round1(minCm),
         nitrogeno_dias_medicion: diasMed,
@@ -1984,7 +2091,7 @@
       });
       await reloadFromDB();
       await host.refreshStats();
-      discardUnsavedChanges();
+      closeActivePanel({ rerender: false });
       state.nitroNotice = 'Ajustes guardados localmente.';
       host.rerenderCurrentView(false);
       host.showToast('Ajustes de termo guardados.');
@@ -1992,17 +2099,26 @@
       host.reportError(err, 'Error guardando ajustes de termo');
     } finally {
       state.isSaving = false;
+      setSaveButtonDisabled('btn-save-termo-config', false);
     }
   }
 
   function confirmDeleteLote(loteId) {
     const lote = state.lotes.find((l) => l.id === loteId);
     if (!lote) return;
+    const stock = calculateLoteStock(lote, state.movimientos);
+    const unidad = Math.abs(stock) === 1 ? 'pajilla' : 'pajillas';
+    let stockPrefix = '';
+    if (stock > 0) {
+      stockPrefix = `Este lote aún tiene ${stock} ${unidad} en stock. `;
+    } else if (stock < 0) {
+      stockPrefix = `Este lote tiene un saldo negativo de ${stock} ${unidad} pendiente de revisión. `;
+    }
     host.openConfirmModal({
       pushHistory: true,
       unwindBeforeLeave: true,
       title: 'Eliminar lote',
-      message: `¿Desea marcar como eliminado el lote "${lote.toro_nombre}"? El historial se conserva como borrado lógico para sincronización segura.`,
+      message: `${stockPrefix}¿Desea marcar como eliminado el lote "${lote.toro_nombre}"? El historial se conserva como borrado lógico para sincronización segura.`,
       stayLabel: 'Cancelar',
       leaveLabel: 'Eliminar',
       onLeave: async () => {
@@ -2010,7 +2126,7 @@
           await DB.softDelete('termo_semen', lote.id);
           await reloadFromDB();
           await host.refreshStats();
-          discardUnsavedChanges();
+          closeActivePanel({ rerender: false });
           state.termoNotice = `Lote "${lote.toro_nombre}" eliminado.`;
           host.rerenderCurrentView(false);
           host.showToast('Lote eliminado.');
@@ -2100,10 +2216,7 @@
     containerEl.addEventListener('click', (e) => {
       if (e.target.closest('#btn-termo-medir')) {
         if (state.activePanel === 'nitro-form' && !state.nitroEsRecarga) {
-          confirmDiscardIfDirty(() => {
-            discardUnsavedChanges();
-            host.rerenderCurrentView(false);
-          });
+          confirmDiscardIfDirty(() => closeActivePanel());
           return;
         }
         confirmDiscardIfDirty(() => openPanel('nitro-form', { esRecarga: false }));
@@ -2112,10 +2225,7 @@
 
       if (e.target.closest('#btn-termo-recarga')) {
         if (state.activePanel === 'nitro-form' && state.nitroEsRecarga) {
-          confirmDiscardIfDirty(() => {
-            discardUnsavedChanges();
-            host.rerenderCurrentView(false);
-          });
+          confirmDiscardIfDirty(() => closeActivePanel());
           return;
         }
         confirmDiscardIfDirty(() => openPanel('nitro-form', { esRecarga: true }));
@@ -2124,10 +2234,7 @@
 
       if (e.target.closest('#btn-termo-open-config')) {
         if (state.activePanel === 'config-form') {
-          confirmDiscardIfDirty(() => {
-            discardUnsavedChanges();
-            host.rerenderCurrentView(false);
-          });
+          confirmDiscardIfDirty(() => closeActivePanel());
           return;
         }
         confirmDiscardIfDirty(() => openPanel('config-form'));
@@ -2136,10 +2243,7 @@
 
       if (e.target.closest('#btn-termo-nuevo-lote')) {
         if (state.activePanel === 'lote-form' && !state.editingLoteId) {
-          confirmDiscardIfDirty(() => {
-            discardUnsavedChanges();
-            host.rerenderCurrentView(false);
-          });
+          confirmDiscardIfDirty(() => closeActivePanel());
           return;
         }
         confirmDiscardIfDirty(() => openPanel('lote-form', { editingLoteId: null }));
@@ -2153,10 +2257,7 @@
       }
 
       if (e.target.closest('[data-action="termo-cancel-panel"]')) {
-        confirmDiscardIfDirty(() => {
-          discardUnsavedChanges();
-          host.rerenderCurrentView(false);
-        });
+        confirmDiscardIfDirty(() => closeActivePanel());
         return;
       }
 
@@ -2195,10 +2296,7 @@
       if (movBtn) {
         const loteId = movBtn.getAttribute('data-open-mov');
         if (state.activePanel === 'mov-form' && state.movLoteId === loteId) {
-          confirmDiscardIfDirty(() => {
-            discardUnsavedChanges();
-            host.rerenderCurrentView(false);
-          });
+          confirmDiscardIfDirty(() => closeActivePanel());
           return;
         }
         confirmDiscardIfDirty(() => openPanel('mov-form', { loteId }));
