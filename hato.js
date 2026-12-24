@@ -771,7 +771,7 @@
     return true;
   }
 
-  function setSelectedAnimalId(animalId, returnView) {
+  function setSelectedAnimalId(animalId, returnView, options = {}) {
     const nextId = animalId || null;
     const changedAnimal = state.selectedAnimalId !== nextId ||
       Boolean(state.fichaPhotosAnimalId && state.fichaPhotosAnimalId !== nextId);
@@ -780,7 +780,11 @@
     if (returnView === 'hato-lista' || returnView === 'hato-bajas') {
       state.fichaReturnView = returnView;
     }
-    state.fichaTab = 'identidad';
+    if (options && options.tab) {
+      state.fichaTab = getValidFichaTab(options.tab);
+    } else if (changedAnimal) {
+      state.fichaTab = 'identidad';
+    }
     state.fichaInlinePanel = null;
     state.fichaNotice = '';
     if (changedAnimal) {
@@ -1841,6 +1845,9 @@
     const activeTab = getValidFichaTab(state.fichaTab);
 
     if (activeTab === 'ciclo') {
+      if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.renderAnimalCicloHTML === 'function') {
+        return global.CG_REPRODUCCION.renderAnimalCicloHTML(animal);
+      }
       return `
         <div class="field-card ficha-empty-tab">
           <div class="ficha-empty-tab__icon" aria-hidden="true">${buildCycleIconSVG('')}</div>
@@ -3397,6 +3404,14 @@
         submitBajaForm(bajaForm, 'ficha');
       });
     }
+
+    if (state.fichaTab === 'ciclo' && global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.bindAnimalCicloEvents === 'function') {
+      const panel = outlet.querySelector('#ficha-tab-panel');
+      const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
+      if (panel && animal) {
+        global.CG_REPRODUCCION.bindAnimalCicloEvents(panel, animal);
+      }
+    }
   }
 
   function bindFichaEvents(outlet) {
@@ -4031,6 +4046,10 @@
     setSelectedAnimalId,
     getSelectedAnimalId,
     getFichaReturnView,
+    setFichaTab: (tabId) => { state.fichaTab = getValidFichaTab(tabId); },
+    getAnimals: () => state.animals.slice(),
+    getAnimalById: (id) => state.animalsById.get(id) || null,
+    getEffectiveLotes,
     getEditingAnimalId,
     hasFormDraft,
     isFormDirty,

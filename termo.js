@@ -2407,6 +2407,11 @@
     teardown,
     hasUnsavedChanges,
     discardUnsavedChanges,
+    closeActivePanel,
+    getLotes: () => state.lotes.slice(),
+    getMovimientos: () => state.movimientos.slice(),
+    getNitrogeno: () => state.nitrogeno.slice(),
+    getReproConfig: () => Object.assign({}, state.reproConfig),
     // Helpers puros exportados para pruebas y módulos futuros
     getTodayLocalISO,
     parseLocalDateParts,

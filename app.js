@@ -33,8 +33,8 @@
       id: 'repro',
       label: 'Reproducción e IA',
       shortLabel: 'Reproducción',
-      defaultView: 'repro-termo',
-      views: ['repro-celos', 'repro-iatf', 'repro-termo', 'repro-palpaciones']
+      defaultView: 'repro-agenda',
+      views: ['repro-agenda', 'repro-celos', 'repro-palpaciones', 'repro-termo', 'repro-iatf']
     },
     manejo: {
       id: 'manejo',
@@ -136,13 +136,21 @@
     },
 
     // 3. Reproducción e IA
+    'repro-agenda': {
+      module: 'repro',
+      title: 'Agenda reproductiva',
+      shortTitle: 'Agenda',
+      functional: true,
+      hideSubnav: true,
+      stores: ['reproduccion', 'animales', 'termo_semen', 'config']
+    },
     'repro-celos': {
       module: 'repro',
-      title: 'Celos (Regla AM/PM)',
-      shortTitle: 'Celos (AM/PM)',
-      phase: 3,
-      stores: ['reproduccion', 'termo_semen'],
-      summary: 'Registro de celos de mañana o tarde con hora sugerida de servicio (regla AM/PM).'
+      title: 'Servicios e IA',
+      shortTitle: 'Servicios e IA',
+      functional: true,
+      hideSubnav: true,
+      stores: ['reproduccion', 'termo_semen', 'animales', 'config']
     },
     'repro-iatf': {
       module: 'repro',
@@ -162,11 +170,11 @@
     },
     'repro-palpaciones': {
       module: 'repro',
-      title: 'Palpaciones y repaso con toro',
-      shortTitle: 'Palpaciones y toro',
-      phase: 3,
-      stores: ['reproduccion', 'animales'],
-      summary: 'Chequeo de preñez, días abiertos y vacas asignadas a repaso con toro.'
+      title: 'Palpación y Partos',
+      shortTitle: 'Palpación y Partos',
+      functional: true,
+      hideSubnav: true,
+      stores: ['reproduccion', 'animales', 'config']
     },
 
     // 4. Manejo y Sanidad
@@ -278,7 +286,7 @@
     lastViewByModule: {
       inicio: 'inicio-alertas',
       hato: 'hato-lista',
-      repro: 'repro-termo',
+      repro: 'repro-agenda',
       manejo: 'manejo-pesajes',
       reportes: 'reportes-copias'
     },

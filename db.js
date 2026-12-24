@@ -70,7 +70,11 @@
     nitrogeno_min_cm: 15,
     nitrogeno_dias_medicion: 7,
     nitrogeno_tasa_default_cm_dia: 0.35,
-    stock_bajo_umbral: 5
+    stock_bajo_umbral: 5,
+    dias_puerperio_min: 40,
+    dias_diagnostico_eco: 30,
+    dias_diagnostico_palp: 45,
+    dias_gestacion_default: 289
   });
   const REPRO_CONFIG_SEED_TIMESTAMP = '2020-01-01T00:00:00.000Z';
 
@@ -633,11 +637,31 @@
       Math.trunc(rawStockBajo) >= 0
     ) ? Math.trunc(rawStockBajo) : DEFAULT_REPRO_CONFIG.stock_bajo_umbral;
 
+    const normalizePositiveInt = (value, fallback) => {
+      const parsed = Number(value);
+      return (
+        value !== '' &&
+        value !== null &&
+        typeof value !== 'undefined' &&
+        Number.isFinite(parsed) &&
+        Math.trunc(parsed) >= 1
+      ) ? Math.trunc(parsed) : fallback;
+    };
+
+    const diasPuerperioMin = normalizePositiveInt(src.dias_puerperio_min, DEFAULT_REPRO_CONFIG.dias_puerperio_min);
+    const diasDiagnosticoEco = normalizePositiveInt(src.dias_diagnostico_eco, DEFAULT_REPRO_CONFIG.dias_diagnostico_eco);
+    const diasDiagnosticoPalp = normalizePositiveInt(src.dias_diagnostico_palp, DEFAULT_REPRO_CONFIG.dias_diagnostico_palp);
+    const diasGestacionDefault = normalizePositiveInt(src.dias_gestacion_default, DEFAULT_REPRO_CONFIG.dias_gestacion_default);
+
     return {
       nitrogeno_min_cm: nitrogenoMinCm,
       nitrogeno_dias_medicion: nitrogenoDiasMedicion,
       nitrogeno_tasa_default_cm_dia: nitrogenoTasaDefault,
-      stock_bajo_umbral: stockBajoUmbral
+      stock_bajo_umbral: stockBajoUmbral,
+      dias_puerperio_min: diasPuerperioMin,
+      dias_diagnostico_eco: diasDiagnosticoEco,
+      dias_diagnostico_palp: diasDiagnosticoPalp,
+      dias_gestacion_default: diasGestacionDefault
     };
   }
 
@@ -665,7 +689,10 @@
   }
 
   async function setReproConfig(values) {
-    const normalized = normalizeReproConfig(values);
+    const existingEntry = await getById('config', 'repro_config');
+    const existingVal = (existingEntry && isPlainObject(existingEntry.valor)) ? existingEntry.valor : {};
+    const merged = Object.assign({}, existingVal, isPlainObject(values) ? values : {});
+    const normalized = normalizeReproConfig(merged);
     await setConfigValue('repro_config', normalized);
     return normalized;
   }
@@ -1468,6 +1495,309 @@
     });
   }
 
+  /**
+   * Guarda una IA (store 'reproduccion') y su movimiento de pajillas (-1 o -2 en 'termo_semen')
+   * en UNA SOLA transacción readwrite, validando el stock disponible dentro de la misma transacción.
+   * No ejecutar awaits externos dentro de la transacción.
+   */
+  async function saveIAWithStrawMovement(iaRecord, movementMeta = {}) {
+    if (!isPlainObject(iaRecord)) {
+      throw new Error('El registro de IA debe ser un objeto válido.');
+    }
+
+    const loteId = String(iaRecord.lote_pajilla_id || '').trim();
+    if (!loteId) {
+      const err = new Error('Debe seleccionar un lote de pajillas del termo.');
+      err.code = 'LOTE_REQUIRED';
+      throw err;
+    }
+
+    const rawPajillas = Number(iaRecord.pajillas_usadas);
+    if (!Number.isFinite(rawPajillas) || !Number.isInteger(rawPajillas) || (rawPajillas !== 1 && rawPajillas !== 2)) {
+      const err = new Error('La cantidad de pajillas usadas debe ser 1 o 2.');
+      err.code = 'INVALID_STRAW_COUNT';
+      throw err;
+    }
+    const pajillasUsadas = rawPajillas;
+
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+    const iaId = (typeof iaRecord.id === 'string' && iaRecord.id.trim() !== '')
+      ? iaRecord.id.trim()
+      : generateUUIDv4();
+    const movId = (typeof iaRecord.movimiento_pajilla_id === 'string' && iaRecord.movimiento_pajilla_id.trim() !== '')
+      ? iaRecord.movimiento_pajilla_id.trim()
+      : generateUUIDv4();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['reproduccion', 'termo_semen'], 'readwrite');
+      const reproStore = tx.objectStore('reproduccion');
+      const termoStore = tx.objectStore('termo_semen');
+      let savedIA = null;
+      let savedMov = null;
+      let resultingStock = 0;
+      let lastError = null;
+      let rejected = false;
+
+      const rejectOnce = (err) => {
+        if (rejected) return;
+        rejected = true;
+        reject(err);
+      };
+
+      const abortWith = (err) => {
+        lastError = err;
+        try {
+          tx.abort();
+        } catch (_abortErr) { /* noop */ }
+        rejectOnce(err);
+      };
+
+      try {
+        const allTermoReq = termoStore.getAll();
+        allTermoReq.onsuccess = () => {
+          const allTermo = Array.isArray(allTermoReq.result) ? allTermoReq.result : [];
+          const lote = allTermo.find((rec) => (
+            rec &&
+            rec.id === loteId &&
+            rec.tipo === 'lote_pajillas' &&
+            rec.deleted !== true
+          )) || null;
+
+          if (!lote) {
+            const notFoundErr = new Error('El lote de pajillas seleccionado no existe o fue eliminado.');
+            notFoundErr.code = 'LOTE_NOT_FOUND';
+            abortWith(notFoundErr);
+            return;
+          }
+
+          const rawInit = Number(lote.cantidad_inicial);
+          const inicial = Number.isFinite(rawInit) ? Math.trunc(rawInit) : 0;
+          let movSum = 0;
+          for (let i = 0; i < allTermo.length; i += 1) {
+            const m = allTermo[i];
+            if (!m || m.deleted === true) continue;
+            if (m.tipo !== 'movimiento_pajilla') continue;
+            if (m.lote_id !== loteId) continue;
+            if (m.id === movId) continue;
+            const qty = Number(m.cantidad);
+            if (Number.isFinite(qty)) {
+              movSum += Math.trunc(qty);
+            }
+          }
+
+          const currentStock = inicial + movSum;
+          if (currentStock < pajillasUsadas) {
+            const stockErr = new Error(
+              `Stock insuficiente en "${lote.toro_nombre || 'Lote'}". Disponible: ${currentStock} pajilla(s); requeridas: ${pajillasUsadas}.`
+            );
+            stockErr.code = 'INSUFFICIENT_STOCK';
+            stockErr.available = currentStock;
+            stockErr.required = pajillasUsadas;
+            abortWith(stockErr);
+            return;
+          }
+
+          const rawCC = iaRecord.condicion_corporal;
+          let condicionCorporal = null;
+          if (rawCC !== '' && rawCC !== null && typeof rawCC !== 'undefined') {
+            const parsedCC = Number(rawCC);
+            if (Number.isFinite(parsedCC)) {
+              condicionCorporal = Math.round(parsedCC * 10) / 10;
+            }
+          }
+
+          savedIA = Object.assign({}, iaRecord, {
+            id: iaId,
+            tipo: 'ia',
+            animal_id: String(iaRecord.animal_id || '').trim(),
+            fecha: String(iaRecord.fecha || '').trim(),
+            lote_pajilla_id: loteId,
+            movimiento_pajilla_id: movId,
+            pajillas_usadas: pajillasUsadas,
+            inseminador: String(iaRecord.inseminador || '').trim(),
+            condicion_corporal: condicionCorporal,
+            notas: String(iaRecord.notas || '').trim(),
+            toro_nombre: String(iaRecord.toro_nombre || lote.toro_nombre || '').trim(),
+            toro_codigo: String(iaRecord.toro_codigo || lote.toro_codigo || '').trim(),
+            toro_raza: String(iaRecord.toro_raza || lote.raza || '').trim(),
+            celo_id: iaRecord.celo_id ? String(iaRecord.celo_id).trim() : null,
+            created_at: isValidISODate(iaRecord.created_at) ? iaRecord.created_at : nowISO,
+            updated_at: nowISO,
+            deleted: false
+          });
+
+          savedMov = {
+            id: movId,
+            tipo: 'movimiento_pajilla',
+            lote_id: loteId,
+            subtipo: 'ia',
+            cantidad: -pajillasUsadas,
+            fecha: savedIA.fecha,
+            reproduccion_id: iaId,
+            motivo: String((movementMeta && movementMeta.motivo) || '').trim(),
+            created_at: nowISO,
+            updated_at: nowISO,
+            deleted: false
+          };
+
+          resultingStock = currentStock - pajillasUsadas;
+          reproStore.put(savedIA);
+          termoStore.put(savedMov);
+        };
+      } catch (err) {
+        abortWith(err);
+        return;
+      }
+
+      tx.onerror = (event) => {
+        if (event && event.target && event.target.error) {
+          lastError = event.target.error;
+        } else if (tx.error) {
+          lastError = tx.error;
+        }
+      };
+
+      tx.onabort = () => {
+        if (lastError) {
+          rejectOnce(lastError);
+          return;
+        }
+        const rawErr = tx.error;
+        const msg = rawErr && rawErr.message ? rawErr.message : 'transacción revertida';
+        rejectOnce(new Error(`No se pudo registrar la IA y descontar pajillas: ${msg}`));
+      };
+
+      tx.oncomplete = () => {
+        resolve({
+          ia: savedIA,
+          movimiento: savedMov,
+          resultingStock
+        });
+      };
+    });
+  }
+
+  /**
+   * Borrado lógico atómico de una IA y de su movimiento de pajillas asociado
+   * en UNA SOLA transacción readwrite sobre ['reproduccion', 'termo_semen'].
+   */
+  async function softDeleteIAWithStrawMovement(iaId) {
+    if (typeof iaId !== 'string' || iaId.trim() === '') {
+      throw new Error('Se requiere un "id" válido para eliminar la IA.');
+    }
+
+    const db = await openDB();
+    const targetId = iaId.trim();
+    const nowISO = new Date().toISOString();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['reproduccion', 'termo_semen'], 'readwrite');
+      const reproStore = tx.objectStore('reproduccion');
+      const termoStore = tx.objectStore('termo_semen');
+      let updatedIa = null;
+      let updatedMov = null;
+      let notFound = false;
+      let lastError = null;
+      let rejected = false;
+
+      const rejectOnce = (err) => {
+        if (rejected) return;
+        rejected = true;
+        reject(err);
+      };
+
+      try {
+        const getIaReq = reproStore.get(targetId);
+        getIaReq.onsuccess = () => {
+          const existingIa = getIaReq.result;
+          if (!existingIa) {
+            notFound = true;
+            return;
+          }
+
+          updatedIa = Object.assign({}, existingIa, {
+            deleted: true,
+            created_at: isValidISODate(existingIa.created_at) ? existingIa.created_at : nowISO,
+            updated_at: nowISO
+          });
+          reproStore.put(updatedIa);
+
+          const movId = (typeof existingIa.movimiento_pajilla_id === 'string' && existingIa.movimiento_pajilla_id.trim() !== '')
+            ? existingIa.movimiento_pajilla_id.trim()
+            : '';
+
+          if (movId) {
+            const getMovReq = termoStore.get(movId);
+            getMovReq.onsuccess = () => {
+              const existingMov = getMovReq.result;
+              if (!existingMov) return;
+              updatedMov = Object.assign({}, existingMov, {
+                deleted: true,
+                created_at: isValidISODate(existingMov.created_at) ? existingMov.created_at : nowISO,
+                updated_at: nowISO
+              });
+              termoStore.put(updatedMov);
+            };
+          } else {
+            const scanReq = termoStore.getAll();
+            scanReq.onsuccess = () => {
+              const allTermo = Array.isArray(scanReq.result) ? scanReq.result : [];
+              allTermo.forEach((m) => {
+                if (
+                  m &&
+                  m.deleted !== true &&
+                  m.tipo === 'movimiento_pajilla' &&
+                  m.reproduccion_id === targetId
+                ) {
+                  const delMov = Object.assign({}, m, {
+                    deleted: true,
+                    created_at: isValidISODate(m.created_at) ? m.created_at : nowISO,
+                    updated_at: nowISO
+                  });
+                  if (!updatedMov) updatedMov = delMov;
+                  termoStore.put(delMov);
+                }
+              });
+            };
+          }
+        };
+      } catch (err) {
+        lastError = err;
+        try {
+          tx.abort();
+        } catch (_abortErr) { /* noop */ }
+        rejectOnce(err);
+        return;
+      }
+
+      tx.onerror = (event) => {
+        if (event && event.target && event.target.error) {
+          lastError = event.target.error;
+        } else if (tx.error) {
+          lastError = tx.error;
+        }
+      };
+
+      tx.onabort = () => {
+        if (lastError) {
+          rejectOnce(lastError);
+          return;
+        }
+        const msg = tx.error && tx.error.message ? tx.error.message : 'transacción revertida';
+        rejectOnce(new Error(`Error eliminando la IA y restaurando pajillas: ${msg}`));
+      };
+
+      tx.oncomplete = () => {
+        if (notFound) {
+          resolve(null);
+          return;
+        }
+        resolve({ ia: updatedIa, movimiento: updatedMov });
+      };
+    });
+  }
+
   global.CG_DB = Object.freeze({
     DB_NAME,
     DB_VERSION,
@@ -1487,6 +1817,8 @@
     deletePhoto,
     getPrimaryPhotosMap,
     saveAnimalWithPhotos,
+    saveIAWithStrawMovement,
+    softDeleteIAWithStrawMovement,
     getConfigValue,
     setConfigValue,
     DEFAULT_REPRO_CONFIG,
