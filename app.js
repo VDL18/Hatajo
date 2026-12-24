@@ -33,7 +33,7 @@
       id: 'repro',
       label: 'Reproducción e IA',
       shortLabel: 'Reproducción',
-      defaultView: 'repro-celos',
+      defaultView: 'repro-termo',
       views: ['repro-celos', 'repro-iatf', 'repro-termo', 'repro-palpaciones']
     },
     manejo: {
@@ -155,10 +155,10 @@
     'repro-termo': {
       module: 'repro',
       title: 'Termo y pajillas',
-      shortTitle: 'Termo y pajillas',
-      phase: 3,
-      stores: ['termo_semen'],
-      summary: 'Existencias por canastilla, toro y raza, con descuento por dosis usada.'
+      shortTitle: 'Termo',
+      functional: true,
+      hideSubnav: true,
+      stores: ['termo_semen', 'config']
     },
     'repro-palpaciones': {
       module: 'repro',
@@ -278,7 +278,7 @@
     lastViewByModule: {
       inicio: 'inicio-alertas',
       hato: 'hato-lista',
-      repro: 'repro-celos',
+      repro: 'repro-termo',
       manejo: 'manejo-pesajes',
       reportes: 'reportes-copias'
     },
@@ -2779,122 +2779,127 @@
      ======================================================================== */
 
   function registerBuiltinModules() {
-    if (!window.CG_HATO) return;
-    const hatoMod = window.CG_HATO;
+    if (window.CG_HATO) {
+      const hatoMod = window.CG_HATO;
 
-    const normalizeHatoParams = (viewName, rawParams) => {
-      const p = rawParams && typeof rawParams === 'object' ? rawParams : {};
-      if (viewName === 'hato-ficha') {
-        return {
-          animalId: p.animalId ? String(p.animalId) : null,
-          returnView: p.returnView === 'hato-bajas' ? 'hato-bajas' : 'hato-lista'
-        };
-      }
-      if (viewName === 'hato-nuevo') {
-        return {
-          editingAnimalId: p.editingAnimalId ? String(p.editingAnimalId) : null
-        };
-      }
-      return {};
-    };
-
-    registerModule(Object.assign({}, hatoMod, {
-      normalizeParams: normalizeHatoParams,
-      getCurrentParams(viewName, options = {}) {
+      const normalizeHatoParams = (viewName, rawParams) => {
+        const p = rawParams && typeof rawParams === 'object' ? rawParams : {};
         if (viewName === 'hato-ficha') {
-          return normalizeHatoParams('hato-ficha', {
-            animalId: typeof hatoMod.getSelectedAnimalId === 'function' ? hatoMod.getSelectedAnimalId() : null,
-            returnView: typeof hatoMod.getFichaReturnView === 'function' ? hatoMod.getFichaReturnView() : 'hato-lista'
-          });
+          return {
+            animalId: p.animalId ? String(p.animalId) : null,
+            returnView: p.returnView === 'hato-bajas' ? 'hato-bajas' : 'hato-lista'
+          };
         }
         if (viewName === 'hato-nuevo') {
-          const keepEditing = !(options && options.keepEditing === false);
-          return normalizeHatoParams('hato-nuevo', {
-            editingAnimalId: keepEditing && typeof hatoMod.getEditingAnimalId === 'function'
-              ? hatoMod.getEditingAnimalId()
-              : null
-          });
+          return {
+            editingAnimalId: p.editingAnimalId ? String(p.editingAnimalId) : null
+          };
         }
         return {};
-      },
-      serializeRouteKey(viewName, params) {
-        const norm = normalizeHatoParams(viewName, params);
-        if (viewName === 'hato-ficha') {
-          return `hato-ficha:${norm.animalId || ''}`;
-        }
-        if (viewName === 'hato-nuevo') {
-          return `hato-nuevo:${norm.editingAnimalId || ''}`;
-        }
-        return String(viewName || '');
-      },
-      buildHash(viewName, params) {
-        const norm = normalizeHatoParams(viewName, params);
-        if (viewName === 'hato-ficha' && norm.animalId) {
-          return `#hato-ficha/${norm.animalId}`;
-        }
-        return `#${viewName}`;
-      },
-      parseHash(rawHash) {
-        if (typeof rawHash !== 'string') return null;
-        if (rawHash.startsWith('hato-ficha/')) {
-          const animalId = rawHash.slice('hato-ficha/'.length).trim();
-          if (animalId) {
-            if (typeof hatoMod.setSelectedAnimalId === 'function') {
-              hatoMod.setSelectedAnimalId(animalId, 'hato-lista');
-            }
-            return {
-              view: 'hato-ficha',
-              params: { animalId, returnView: 'hato-lista' }
-            };
+      };
+
+      registerModule(Object.assign({}, hatoMod, {
+        normalizeParams: normalizeHatoParams,
+        getCurrentParams(viewName, options = {}) {
+          if (viewName === 'hato-ficha') {
+            return normalizeHatoParams('hato-ficha', {
+              animalId: typeof hatoMod.getSelectedAnimalId === 'function' ? hatoMod.getSelectedAnimalId() : null,
+              returnView: typeof hatoMod.getFichaReturnView === 'function' ? hatoMod.getFichaReturnView() : 'hato-lista'
+            });
           }
-          return { view: 'hato-lista', params: {} };
-        }
-        if (rawHash === 'hato-ficha') {
-          return { view: 'hato-lista', params: {} };
-        }
-        return null;
-      },
-      async restoreRouteState(viewName, params) {
-        const norm = normalizeHatoParams(viewName, params);
-        if (viewName === 'hato-ficha') {
-          if (norm.animalId) {
-            if (typeof hatoMod.setSelectedAnimalId === 'function') {
-              hatoMod.setSelectedAnimalId(norm.animalId, norm.returnView || 'hato-lista');
-            }
-            return { view: 'hato-ficha', params: norm };
+          if (viewName === 'hato-nuevo') {
+            const keepEditing = !(options && options.keepEditing === false);
+            return normalizeHatoParams('hato-nuevo', {
+              editingAnimalId: keepEditing && typeof hatoMod.getEditingAnimalId === 'function'
+                ? hatoMod.getEditingAnimalId()
+                : null
+            });
           }
-          return { view: 'hato-lista', params: {} };
-        }
-        if (viewName === 'hato-nuevo') {
-          if (norm.editingAnimalId) {
-            const alreadyEditingSame =
-              typeof hatoMod.hasFormDraft === 'function' &&
-              hatoMod.hasFormDraft() &&
-              typeof hatoMod.getEditingAnimalId === 'function' &&
-              hatoMod.getEditingAnimalId() === norm.editingAnimalId;
-            if (!alreadyEditingSame) {
-              const ok = typeof hatoMod.prepareEditMode === 'function'
-                ? await hatoMod.prepareEditMode(norm.editingAnimalId)
-                : false;
-              if (!ok) {
-                return { view: 'hato-lista', params: {} };
+          return {};
+        },
+        serializeRouteKey(viewName, params) {
+          const norm = normalizeHatoParams(viewName, params);
+          if (viewName === 'hato-ficha') {
+            return `hato-ficha:${norm.animalId || ''}`;
+          }
+          if (viewName === 'hato-nuevo') {
+            return `hato-nuevo:${norm.editingAnimalId || ''}`;
+          }
+          return String(viewName || '');
+        },
+        buildHash(viewName, params) {
+          const norm = normalizeHatoParams(viewName, params);
+          if (viewName === 'hato-ficha' && norm.animalId) {
+            return `#hato-ficha/${norm.animalId}`;
+          }
+          return `#${viewName}`;
+        },
+        parseHash(rawHash) {
+          if (typeof rawHash !== 'string') return null;
+          if (rawHash.startsWith('hato-ficha/')) {
+            const animalId = rawHash.slice('hato-ficha/'.length).trim();
+            if (animalId) {
+              if (typeof hatoMod.setSelectedAnimalId === 'function') {
+                hatoMod.setSelectedAnimalId(animalId, 'hato-lista');
+              }
+              return {
+                view: 'hato-ficha',
+                params: { animalId, returnView: 'hato-lista' }
+              };
+            }
+            return { view: 'hato-lista', params: {} };
+          }
+          if (rawHash === 'hato-ficha') {
+            return { view: 'hato-lista', params: {} };
+          }
+          return null;
+        },
+        async restoreRouteState(viewName, params) {
+          const norm = normalizeHatoParams(viewName, params);
+          if (viewName === 'hato-ficha') {
+            if (norm.animalId) {
+              if (typeof hatoMod.setSelectedAnimalId === 'function') {
+                hatoMod.setSelectedAnimalId(norm.animalId, norm.returnView || 'hato-lista');
+              }
+              return { view: 'hato-ficha', params: norm };
+            }
+            return { view: 'hato-lista', params: {} };
+          }
+          if (viewName === 'hato-nuevo') {
+            if (norm.editingAnimalId) {
+              const alreadyEditingSame =
+                typeof hatoMod.hasFormDraft === 'function' &&
+                hatoMod.hasFormDraft() &&
+                typeof hatoMod.getEditingAnimalId === 'function' &&
+                hatoMod.getEditingAnimalId() === norm.editingAnimalId;
+              if (!alreadyEditingSame) {
+                const ok = typeof hatoMod.prepareEditMode === 'function'
+                  ? await hatoMod.prepareEditMode(norm.editingAnimalId)
+                  : false;
+                if (!ok) {
+                  return { view: 'hato-lista', params: {} };
+                }
+              }
+            } else {
+              const alreadyCreating =
+                typeof hatoMod.hasFormDraft === 'function' &&
+                hatoMod.hasFormDraft() &&
+                typeof hatoMod.getEditingAnimalId === 'function' &&
+                !hatoMod.getEditingAnimalId();
+              if (!alreadyCreating && typeof hatoMod.prepareCreateMode === 'function') {
+                hatoMod.prepareCreateMode();
               }
             }
-          } else {
-            const alreadyCreating =
-              typeof hatoMod.hasFormDraft === 'function' &&
-              hatoMod.hasFormDraft() &&
-              typeof hatoMod.getEditingAnimalId === 'function' &&
-              !hatoMod.getEditingAnimalId();
-            if (!alreadyCreating && typeof hatoMod.prepareCreateMode === 'function') {
-              hatoMod.prepareCreateMode();
-            }
+            return { view: 'hato-nuevo', params: norm };
           }
-          return { view: 'hato-nuevo', params: norm };
+          return { view: viewName, params: norm };
         }
-        return { view: viewName, params: norm };
-      }
-    }));
+      }));
+    }
+
+    if (window.CG_REPRODUCCION) {
+      registerModule(window.CG_REPRODUCCION);
+    }
   }
 
   async function bootstrap() {

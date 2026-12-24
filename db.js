@@ -65,6 +65,14 @@
   const LOCAL_ONLY_CONFIG_KEYS = Object.freeze(['operador_nombre', 'ultimo_hierro']);
   // Tolerancia de reloj adelantado al importar respaldos (10 minutos)
   const FUTURE_CLOCK_TOLERANCE_MS = 10 * 60 * 1000;
+  // Configuración sincronizable de reproducción y termo (clave config: 'repro_config')
+  const DEFAULT_REPRO_CONFIG = Object.freeze({
+    nitrogeno_min_cm: 15,
+    nitrogeno_dias_medicion: 7,
+    nitrogeno_tasa_default_cm_dia: 0.35,
+    stock_bajo_umbral: 5
+  });
+  const REPRO_CONFIG_SEED_TIMESTAMP = '2020-01-01T00:00:00.000Z';
 
   let dbInstance = null;
   let openPromise = null;
@@ -587,6 +595,79 @@
 
   async function setConfigValue(clave, valor) {
     return put('config', { clave, valor });
+  }
+
+  /**
+   * Normaliza la configuración sincronizable de reproducción y termo ('repro_config').
+   */
+  function normalizeReproConfig(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+
+    const rawMinCm = Number(src.nitrogeno_min_cm);
+    const nitrogenoMinCm = (
+      src.nitrogeno_min_cm !== '' &&
+      src.nitrogeno_min_cm !== null &&
+      typeof src.nitrogeno_min_cm !== 'undefined' &&
+      Number.isFinite(rawMinCm) &&
+      rawMinCm >= 0
+    ) ? Math.round(rawMinCm * 10) / 10 : DEFAULT_REPRO_CONFIG.nitrogeno_min_cm;
+
+    const rawDias = Number(src.nitrogeno_dias_medicion);
+    const nitrogenoDiasMedicion = (
+      Number.isFinite(rawDias) &&
+      Math.trunc(rawDias) >= 1
+    ) ? Math.trunc(rawDias) : DEFAULT_REPRO_CONFIG.nitrogeno_dias_medicion;
+
+    const rawTasa = Number(src.nitrogeno_tasa_default_cm_dia);
+    const nitrogenoTasaDefault = (
+      Number.isFinite(rawTasa) &&
+      rawTasa > 0
+    ) ? Math.round(rawTasa * 1000) / 1000 : DEFAULT_REPRO_CONFIG.nitrogeno_tasa_default_cm_dia;
+
+    const rawStockBajo = Number(src.stock_bajo_umbral);
+    const stockBajoUmbral = (
+      src.stock_bajo_umbral !== '' &&
+      src.stock_bajo_umbral !== null &&
+      typeof src.stock_bajo_umbral !== 'undefined' &&
+      Number.isFinite(rawStockBajo) &&
+      Math.trunc(rawStockBajo) >= 0
+    ) ? Math.trunc(rawStockBajo) : DEFAULT_REPRO_CONFIG.stock_bajo_umbral;
+
+    return {
+      nitrogeno_min_cm: nitrogenoMinCm,
+      nitrogeno_dias_medicion: nitrogenoDiasMedicion,
+      nitrogeno_tasa_default_cm_dia: nitrogenoTasaDefault,
+      stock_bajo_umbral: stockBajoUmbral
+    };
+  }
+
+  /**
+   * Siembra 'repro_config' con fecha antigua si no existe para no sobrescribir
+   * ediciones reales recibidas desde otro teléfono durante una fusión.
+   */
+  async function ensureReproConfigSeeded() {
+    const entry = await getById('config', 'repro_config');
+    if (entry && isPlainObject(entry.valor)) {
+      return normalizeReproConfig(entry.valor);
+    }
+    const seed = normalizeReproConfig(DEFAULT_REPRO_CONFIG);
+    await put('config', {
+      clave: 'repro_config',
+      valor: seed,
+      created_at: REPRO_CONFIG_SEED_TIMESTAMP,
+      updated_at: REPRO_CONFIG_SEED_TIMESTAMP
+    }, { preserveTimestamps: true });
+    return seed;
+  }
+
+  async function getReproConfig() {
+    return ensureReproConfigSeeded();
+  }
+
+  async function setReproConfig(values) {
+    const normalized = normalizeReproConfig(values);
+    await setConfigValue('repro_config', normalized);
+    return normalized;
   }
 
   /**
@@ -1408,6 +1489,11 @@
     saveAnimalWithPhotos,
     getConfigValue,
     setConfigValue,
+    DEFAULT_REPRO_CONFIG,
+    normalizeReproConfig,
+    ensureReproConfigSeeded,
+    getReproConfig,
+    setReproConfig,
     getDatabaseStats,
     exportBackupData,
     validateBackupPayload,

@@ -279,8 +279,8 @@
       </div>
 
       <!-- 3. Reproducción e IA -->
-      <div class="accordion-group" data-accordion-module="repro">
-        <button type="button" id="acc-btn-repro" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-repro">
+      <div class="accordion-group is-expanded" data-accordion-module="repro">
+        <button type="button" id="acc-btn-repro" class="accordion-trigger" aria-expanded="true" aria-controls="acc-panel-repro">
           <span class="accordion-trigger__left">
             <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
@@ -306,7 +306,7 @@
           </button>
           <button type="button" id="nav-repro-termo" class="drawer-sublink" data-view="repro-termo">
             <span>Termo y pajillas</span>
-            <span class="drawer-sublink__tag">Próximo</span>
+            <span class="drawer-sublink__tag">Activo</span>
           </button>
           <button type="button" id="nav-repro-palpaciones" class="drawer-sublink" data-view="repro-palpaciones">
             <span>Palpaciones y repaso con toro</span>
@@ -484,6 +484,8 @@
   <script src="./db.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./db.js')"></script>
   <script src="./fotos.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./fotos.js')"></script>
   <script src="./hato.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./hato.js')"></script>
+  <script src="./termo.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./termo.js')"></script>
+  <script src="./reproduccion.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./reproduccion.js')"></script>
   <script src="./app.js" defer onerror="window.__cgReportError && window.__cgReportError('No se pudo cargar ./app.js')"></script>
 </body>
 </html>
