@@ -5,13 +5,14 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'control-ganadero-static-v2.8.0';
+const CACHE_VERSION = 'control-ganadero-static-v2.9.0';
 
 const STATIC_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './db.js',
+  './fotos.js',
   './hato.js',
   './app.js',
   './manifest.json',

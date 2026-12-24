@@ -12,6 +12,15 @@
     throw new Error('El módulo de base de datos (CG_DB) no está disponible para Hato.');
   }
 
+  const FOTOS = global.CG_FOTOS;
+  if (!FOTOS) {
+    throw new Error('El módulo de fotografías (CG_FOTOS) no está disponible para Hato.');
+  }
+
+  const PHOTO_SCOPE_LISTA = FOTOS.SCOPES.LISTA;
+  const PHOTO_SCOPE_FICHA = FOTOS.SCOPES.FICHA;
+  const PHOTO_SCOPE_FORM = FOTOS.SCOPES.FORMULARIO;
+
   /* ========================================================================
      Constantes de Dominio
      ======================================================================== */
@@ -49,10 +58,6 @@
 
   const BAJA_TYPES = Object.freeze(['Vendido', 'Muerto', 'Descarte']);
   const LIST_PAGE_SIZE = 60;
-  const MAX_PHOTO_SIDE = 800;
-  const PHOTO_QUALITY_INITIAL = 0.72;
-  const PHOTO_QUALITY_RETRY = 0.60;
-  const PHOTO_RETRY_THRESHOLD_BYTES = 140 * 1024;
   const SIN_LOTE_FILTER_TOKEN = '__SIN_LOTE__';
   const OTRAS_CATEGORIAS_FILTER_TOKEN = '__OTRAS_CATEGORIAS__';
 
@@ -81,10 +86,10 @@
 
   const state = {
     loaded: false,
+    activeView: null,
     animals: [],
     animalsById: new Map(),
     primaryPhotoByAnimalId: new Map(),
-    photoUrlCache: new Map(),
     lotes: [],
     ultimoHierro: '',
 
@@ -153,6 +158,8 @@
   let delegatedOutletEl = null;
   let activeOutletClick = null;
   let activeOutletChange = null;
+  let fichaPhotosRequestSeq = 0;
+  let draftPhotoSeq = 0;
 
   /* ========================================================================
      Utilidades de Texto, Fechas, Edad y Moneda
@@ -281,20 +288,6 @@
     }
   }
 
-  function formatBytesKB(bytes) {
-    const n = Number(bytes) || 0;
-    if (n <= 0) return '';
-    return `${Math.max(1, Math.round(n / 1024))} KB`;
-  }
-
-  function getPhotoFormatLabel(mime) {
-    if (!mime) return 'IMG';
-    if (mime.includes('webp')) return 'WEBP';
-    if (mime.includes('jpeg') || mime.includes('jpg')) return 'JPEG';
-    if (mime.includes('png')) return 'PNG';
-    return String(mime).replace('image/', '').toUpperCase();
-  }
-
   function compareChapeta(a, b) {
     const ca = String(a && a.chapeta ? a.chapeta : '');
     const cb = String(b && b.chapeta ? b.chapeta : '');
@@ -364,78 +357,57 @@
     return 'estado-badge estado-badge--activo';
   }
 
-  function getOrCreatePhotoUrl(photoRecord) {
-    if (!photoRecord || !photoRecord.id || !(photoRecord.blob instanceof Blob)) {
-      return '';
-    }
-    const cached = state.photoUrlCache.get(photoRecord.id);
-    if (cached && cached.updated_at === photoRecord.updated_at) {
-      return cached.url;
-    }
-    if (cached && cached.url) {
-      try {
-        URL.revokeObjectURL(cached.url);
-      } catch (_e) { /* noop */ }
-    }
-    const url = URL.createObjectURL(photoRecord.blob);
-    state.photoUrlCache.set(photoRecord.id, {
-      url,
-      updated_at: photoRecord.updated_at || ''
-    });
-    return url;
-  }
-
   function isStandardCategory(cat) {
     return ALL_CATEGORIES.includes(cat);
-  }
-
-  function revokePhotoCacheEntry(photoId) {
-    const cached = state.photoUrlCache.get(photoId);
-    if (cached && cached.url) {
-      try {
-        URL.revokeObjectURL(cached.url);
-      } catch (_e) { /* noop */ }
-      state.photoUrlCache.delete(photoId);
-    }
-  }
-
-  function clearPhotoUrlCache() {
-    state.photoUrlCache.forEach((entry) => {
-      if (entry && entry.url) {
-        try {
-          URL.revokeObjectURL(entry.url);
-        } catch (_e) { /* noop */ }
-      }
-    });
-    state.photoUrlCache.clear();
   }
 
   function getSlotPreviewUrl(slot) {
     if (!slot || slot.status === 'removed') return '';
     if (slot.status === 'existing' && slot.existingId && slot.blob instanceof Blob) {
-      return getOrCreatePhotoUrl({
+      return FOTOS.getOrCreateUrl({
         id: slot.existingId,
         blob: slot.blob,
         updated_at: slot.updated_at || ''
-      });
+      }, PHOTO_SCOPE_FORM);
+    }
+    if (slot.status === 'new' && slot.previewKey && slot.blob instanceof Blob) {
+      return FOTOS.getOrCreateUrl({
+        id: slot.previewKey,
+        blob: slot.blob,
+        updated_at: slot.updated_at || ''
+      }, PHOTO_SCOPE_FORM);
     }
     return slot.previewUrl || '';
   }
 
   function revokePendingSlotPreview(slotObj) {
-    if (slotObj && slotObj.status === 'new' && slotObj.previewUrl) {
-      try {
-        URL.revokeObjectURL(slotObj.previewUrl);
-      } catch (_e) { /* noop */ }
+    if (!slotObj) return;
+    if (slotObj.previewKey) {
+      FOTOS.revokeInScope(PHOTO_SCOPE_FORM, slotObj.previewKey);
+    } else if (slotObj.existingId) {
+      FOTOS.revokeInScope(PHOTO_SCOPE_FORM, slotObj.existingId);
+    } else if (slotObj.previewUrl) {
+      FOTOS.revokeObjectUrl(slotObj.previewUrl);
     }
   }
 
   function resetPendingPhotoSlots() {
+    FOTOS.revokeScope(PHOTO_SCOPE_FORM);
     [1, 2, 3].forEach((n) => {
-      revokePendingSlotPreview(state.pendingPhotoSlots[n]);
       state.pendingPhotoSlots[n] = null;
       state.slotCompressing[n] = false;
     });
+  }
+
+  function releaseFichaPhotos() {
+    fichaPhotosRequestSeq += 1;
+    FOTOS.revokeScope(PHOTO_SCOPE_FICHA);
+    state.fichaPhotos = [];
+    state.fichaPhotosAnimalId = null;
+    state.fichaPhotosLoaded = false;
+    state.fichaPhotosLoading = false;
+    state.fichaPhotosError = false;
+    state.fichaPhotosErrorMsg = '';
   }
 
   /* ========================================================================
@@ -482,46 +454,47 @@
   }
 
   function pruneUnusedPhotoUrls(primaryMap) {
-    const keepPhotoIds = new Set();
+    const keepListaIds = new Set();
     primaryMap.forEach((photo) => {
-      if (photo && photo.id) keepPhotoIds.add(photo.id);
+      if (photo && photo.id) keepListaIds.add(String(photo.id));
     });
-    if (state.fichaPhotosAnimalId === state.selectedAnimalId) {
+    FOTOS.pruneScope(PHOTO_SCOPE_LISTA, keepListaIds);
+
+    if (state.activeView === 'hato-ficha' && state.fichaPhotosAnimalId === state.selectedAnimalId) {
+      const keepFichaIds = new Set();
       state.fichaPhotos.forEach((photo) => {
-        if (photo && photo.id) keepPhotoIds.add(photo.id);
+        if (photo && photo.id) keepFichaIds.add(String(photo.id));
       });
+      FOTOS.pruneScope(PHOTO_SCOPE_FICHA, keepFichaIds);
+    } else {
+      FOTOS.revokeScope(PHOTO_SCOPE_FICHA);
     }
-    Array.from(state.photoUrlCache.keys()).forEach((photoId) => {
-      if (!keepPhotoIds.has(photoId)) {
-        revokePhotoCacheEntry(photoId);
-      }
-    });
   }
 
   async function refreshAnimalPhotosInMemory(animalId) {
     if (!animalId) return;
     const photos = await DB.getByIndex('fotos', 'animal_id', animalId);
-    const sorted = (photos || [])
-      .filter((p) => p && p.deleted !== true)
-      .sort((x, y) => (Number(x.orden) || 99) - (Number(y.orden) || 99));
+    const sorted = FOTOS.sortPhotosByOrder(photos);
 
     const prevPrimary = state.primaryPhotoByAnimalId.get(animalId);
     if (sorted.length > 0) {
       state.primaryPhotoByAnimalId.set(animalId, sorted[0]);
       if (prevPrimary && prevPrimary.id && prevPrimary.id !== sorted[0].id) {
-        const stillInFicha = state.selectedAnimalId === animalId && sorted.some((p) => p.id === prevPrimary.id);
-        if (!stillInFicha) {
-          revokePhotoCacheEntry(prevPrimary.id);
-        }
+        FOTOS.revokeInScope(PHOTO_SCOPE_LISTA, prevPrimary.id);
       }
     } else {
       state.primaryPhotoByAnimalId.delete(animalId);
       if (prevPrimary && prevPrimary.id) {
-        revokePhotoCacheEntry(prevPrimary.id);
+        FOTOS.revokeInScope(PHOTO_SCOPE_LISTA, prevPrimary.id);
       }
     }
 
     if (state.selectedAnimalId === animalId) {
+      const prevIds = new Set(state.fichaPhotos.map((p) => (p && p.id ? String(p.id) : '')).filter(Boolean));
+      const nextIds = new Set(sorted.map((p) => (p && p.id ? String(p.id) : '')).filter(Boolean));
+      prevIds.forEach((id) => {
+        if (!nextIds.has(id)) FOTOS.revokeInScope(PHOTO_SCOPE_FICHA, id);
+      });
       state.fichaPhotos = sorted;
       state.fichaPhotosAnimalId = animalId;
       state.fichaPhotosLoaded = true;
@@ -576,7 +549,7 @@
         if (!byId.has(animalId)) {
           const orphan = state.primaryPhotoByAnimalId.get(animalId);
           state.primaryPhotoByAnimalId.delete(animalId);
-          if (orphan && orphan.id) revokePhotoCacheEntry(orphan.id);
+          if (orphan && orphan.id) FOTOS.revokeInScope(PHOTO_SCOPE_LISTA, orphan.id);
         }
       });
     }
@@ -627,138 +600,6 @@
       counts.set(loteName, (counts.get(loteName) || 0) + 1);
     });
     return { counts, sinLote };
-  }
-
-  /* ========================================================================
-     Compresión Obligatoria de Imágenes en el Navegador (Canvas <= 800px)
-     ======================================================================== */
-
-  function isLikelyImageFile(file) {
-    if (!file) return false;
-    if (file.type && file.type.startsWith('image/')) return true;
-    return /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name || '');
-  }
-
-  async function decodeImageSource(file) {
-    if (typeof createImageBitmap === 'function') {
-      try {
-        const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-        return {
-          source: bitmap,
-          width: bitmap.width,
-          height: bitmap.height,
-          cleanup: () => {
-            if (typeof bitmap.close === 'function') bitmap.close();
-          }
-        };
-      } catch (_err) {
-        // Algunos navegadores móviles rechazan opciones en createImageBitmap; intentar sin opciones o con <img>
-        try {
-          const bitmap = await createImageBitmap(file);
-          return {
-            source: bitmap,
-            width: bitmap.width,
-            height: bitmap.height,
-            cleanup: () => {
-              if (typeof bitmap.close === 'function') bitmap.close();
-            }
-          };
-        } catch (_err2) {
-          // Continuar con respaldo <img>
-        }
-      }
-    }
-
-    return new Promise((resolve, reject) => {
-      const objectUrl = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        resolve({
-          source: img,
-          width: img.naturalWidth || img.width,
-          height: img.naturalHeight || img.height,
-          cleanup: () => {
-            try { URL.revokeObjectURL(objectUrl); } catch (_e) { /* noop */ }
-          }
-        });
-      };
-      img.onerror = () => {
-        try { URL.revokeObjectURL(objectUrl); } catch (_e) { /* noop */ }
-        reject(new Error('No fue posible decodificar la imagen seleccionada.'));
-      };
-      img.src = objectUrl;
-    });
-  }
-
-  function canvasToBlobPromise(canvas, mime, quality) {
-    return new Promise((resolve) => {
-      try {
-        canvas.toBlob((blob) => resolve(blob || null), mime, quality);
-      } catch (_e) {
-        resolve(null);
-      }
-    });
-  }
-
-  async function compressImageFile(file) {
-    if (!isLikelyImageFile(file)) {
-      throw new Error('Seleccione un archivo de imagen válido (JPG, PNG, WebP).');
-    }
-
-    const decoded = await decodeImageSource(file);
-    try {
-      const origW = decoded.width || 1;
-      const origH = decoded.height || 1;
-      const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(origW, origH));
-      const targetW = Math.max(1, Math.round(origW * scale));
-      const targetH = Math.max(1, Math.round(origH * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        throw new Error('No se pudo inicializar el lienzo Canvas para comprimir la foto.');
-      }
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
-
-      // Intentar WebP primero; respaldo automático a JPEG si no hay soporte real
-      let outputMime = 'image/webp';
-      let blob = await canvasToBlobPromise(canvas, 'image/webp', PHOTO_QUALITY_INITIAL);
-
-      if (!blob || blob.type !== 'image/webp') {
-        outputMime = 'image/jpeg';
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, targetW, targetH);
-        ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
-        blob = await canvasToBlobPromise(canvas, 'image/jpeg', PHOTO_QUALITY_INITIAL);
-      }
-
-      if (!blob) {
-        throw new Error('El navegador no pudo comprimir la fotografía.');
-      }
-
-      // Segunda pasada opcional para mantener el peso cerca de 60–120 KB
-      if (blob.size > PHOTO_RETRY_THRESHOLD_BYTES) {
-        const retryBlob = await canvasToBlobPromise(canvas, outputMime, PHOTO_QUALITY_RETRY);
-        if (retryBlob && retryBlob.type === outputMime && retryBlob.size < blob.size) {
-          blob = retryBlob;
-        }
-      }
-
-      return {
-        blob,
-        mime: blob.type || outputMime,
-        size_bytes: blob.size,
-        width: targetW,
-        height: targetH
-      };
-    } finally {
-      decoded.cleanup();
-    }
   }
 
   /* ========================================================================
@@ -901,7 +742,7 @@
     resetPendingPhotoSlots();
     try {
       const photos = await DB.getByIndex('fotos', 'animal_id', animal.id);
-      const sorted = (photos || []).sort((x, y) => (Number(x.orden) || 99) - (Number(y.orden) || 99));
+      const sorted = FOTOS.sortPhotosByOrder(photos);
       sorted.forEach((p, idx) => {
         const slotNum = (Number(p.orden) >= 1 && Number(p.orden) <= 3) ? Number(p.orden) : (idx + 1);
         if (slotNum >= 1 && slotNum <= 3 && !state.pendingPhotoSlots[slotNum]) {
@@ -914,7 +755,7 @@
             size_bytes: p.size_bytes || (p.blob ? p.blob.size : 0),
             width: p.width || 0,
             height: p.height || 0,
-            previewUrl: getOrCreatePhotoUrl(p)
+            previewUrl: FOTOS.getOrCreateUrl(p, PHOTO_SCOPE_FORM)
           };
         }
       });
@@ -931,19 +772,19 @@
   }
 
   function setSelectedAnimalId(animalId, returnView) {
-    state.selectedAnimalId = animalId || null;
+    const nextId = animalId || null;
+    const changedAnimal = state.selectedAnimalId !== nextId ||
+      Boolean(state.fichaPhotosAnimalId && state.fichaPhotosAnimalId !== nextId);
+
+    state.selectedAnimalId = nextId;
     if (returnView === 'hato-lista' || returnView === 'hato-bajas') {
       state.fichaReturnView = returnView;
     }
     state.fichaTab = 'identidad';
     state.fichaInlinePanel = null;
     state.fichaNotice = '';
-    if (state.fichaPhotosAnimalId !== state.selectedAnimalId) {
-      state.fichaPhotos = [];
-      state.fichaPhotosAnimalId = null;
-      state.fichaPhotosLoaded = false;
-      state.fichaPhotosError = false;
-      state.fichaPhotosErrorMsg = '';
+    if (changedAnimal) {
+      releaseFichaPhotos();
     }
   }
 
@@ -965,32 +806,35 @@
 
   async function loadFichaPhotos(animalId) {
     if (!animalId) return;
+    const reqSeq = (fichaPhotosRequestSeq += 1);
     state.fichaPhotosLoading = true;
     try {
       const photos = await DB.getByIndex('fotos', 'animal_id', animalId);
-      const sorted = (photos || [])
-        .filter((p) => p && p.deleted !== true)
-        .sort((x, y) => (Number(x.orden) || 99) - (Number(y.orden) || 99));
-      if (state.selectedAnimalId === animalId) {
-        state.fichaPhotos = sorted;
-        state.fichaPhotosAnimalId = animalId;
-        state.fichaPhotosLoaded = true;
-        state.fichaPhotosError = false;
-        state.fichaPhotosErrorMsg = '';
+      const sorted = FOTOS.sortPhotosByOrder(photos);
+      if (reqSeq !== fichaPhotosRequestSeq || state.activeView !== 'hato-ficha' || state.selectedAnimalId !== animalId) {
+        return;
       }
+      state.fichaPhotos = sorted;
+      state.fichaPhotosAnimalId = animalId;
+      state.fichaPhotosLoaded = true;
+      state.fichaPhotosError = false;
+      state.fichaPhotosErrorMsg = '';
     } catch (err) {
-      if (state.selectedAnimalId === animalId) {
-        state.fichaPhotos = [];
-        state.fichaPhotosAnimalId = animalId;
-        state.fichaPhotosLoaded = true;
-        state.fichaPhotosError = true;
-        state.fichaPhotosErrorMsg = err && err.message
-          ? err.message
-          : 'No se pudieron leer las fotos desde el almacenamiento local.';
+      if (reqSeq !== fichaPhotosRequestSeq || state.activeView !== 'hato-ficha' || state.selectedAnimalId !== animalId) {
+        return;
       }
+      state.fichaPhotos = [];
+      state.fichaPhotosAnimalId = animalId;
+      state.fichaPhotosLoaded = true;
+      state.fichaPhotosError = true;
+      state.fichaPhotosErrorMsg = err && err.message
+        ? err.message
+        : 'No se pudieron leer las fotos desde el almacenamiento local.';
       host.reportError(err, 'Error cargando galería de fotos');
     } finally {
-      state.fichaPhotosLoading = false;
+      if (reqSeq === fichaPhotosRequestSeq) {
+        state.fichaPhotosLoading = false;
+      }
     }
   }
 
@@ -1082,8 +926,8 @@
     const metaParts = [
       item.label || `Foto ${state.lightboxIndex + 1} de ${total}`
     ];
-    if (item.size_bytes) metaParts.push(formatBytesKB(item.size_bytes));
-    if (item.mime) metaParts.push(getPhotoFormatLabel(item.mime));
+    if (item.size_bytes) metaParts.push(FOTOS.formatBytesKB(item.size_bytes));
+    if (item.mime) metaParts.push(FOTOS.getPhotoFormatLabel(item.mime));
 
     el.innerHTML = `
       <div class="lightbox__header">
@@ -1144,7 +988,7 @@
     renderLightboxContent();
 
     if (!wasOpen && typeof host.pushOverlay === 'function') {
-      host.pushOverlay('lightbox', () => closeLightbox({ fromPopState: true }));
+      host.pushOverlay('lightbox', (opts) => closeLightbox(opts));
     }
   }
 
@@ -1267,7 +1111,7 @@
 
   function buildAnimalCardHTML(a) {
     const primaryPhoto = state.primaryPhotoByAnimalId.get(a.id);
-    const thumbUrl = primaryPhoto ? getOrCreatePhotoUrl(primaryPhoto) : '';
+    const thumbUrl = primaryPhoto ? FOTOS.getOrCreateUrl(primaryPhoto, PHOTO_SCOPE_LISTA) : '';
     const ageCompact = calculateApproxAge(a.fecha_nacimiento, true);
     const isInactive = a.estado !== 'Activo';
     const loteLabel = a.lote ? a.lote : 'Sin lote';
@@ -1610,8 +1454,8 @@
     }
 
     if (hasPhoto) {
-      const sizeStr = slot.size_bytes ? formatBytesKB(slot.size_bytes) : '';
-      const fmtStr = slot.mime ? getPhotoFormatLabel(slot.mime) : '';
+      const sizeStr = slot.size_bytes ? FOTOS.formatBytesKB(slot.size_bytes) : '';
+      const fmtStr = slot.mime ? FOTOS.getPhotoFormatLabel(slot.mime) : '';
       const dims = (slot.width && slot.height) ? `${slot.width}×${slot.height}` : '';
       const metaLine = [sizeStr, fmtStr, dims].filter(Boolean).join(' · ');
 
@@ -2043,7 +1887,7 @@
         </div>
         <div class="ficha-gallery ficha-gallery--count-${Math.min(3, photos.length)}">
           ${photos.map((p, idx) => {
-            const url = getOrCreatePhotoUrl(p);
+            const url = FOTOS.getOrCreateUrl(p, PHOTO_SCOPE_FICHA);
             return `
               <button type="button" class="ficha-gallery__item" data-open-lightbox="${idx}" aria-label="Ampliar foto ${idx + 1} de chapeta ${esc(animal.chapeta)}">
                 <img src="${esc(url)}" alt="Foto ${idx + 1} de #${esc(animal.chapeta)}" decoding="async">
@@ -2176,7 +2020,7 @@
     const loadedPhotos = state.fichaPhotosAnimalId === animal.id ? state.fichaPhotos : [];
     const primaryFallback = state.primaryPhotoByAnimalId.get(animal.id) || null;
     const heroPhoto = loadedPhotos.length > 0 ? loadedPhotos[0] : primaryFallback;
-    const heroPhotoUrl = heroPhoto ? getOrCreatePhotoUrl(heroPhoto) : '';
+    const heroPhotoUrl = heroPhoto ? FOTOS.getOrCreateUrl(heroPhoto, PHOTO_SCOPE_FICHA) : '';
     const photoCount = loadedPhotos.length > 0 ? loadedPhotos.length : (primaryFallback ? 1 : 0);
 
     const ageCompact = calculateApproxAge(animal.fecha_nacimiento, true);
@@ -2740,19 +2584,32 @@
      Punto de Entrada de Renderizado
      ======================================================================== */
 
-  function renderView(viewId, outlet) {
+  function renderView(viewName, params, outletArg) {
+    const outlet = outletArg || (typeof document !== 'undefined' ? document.getElementById('view-outlet') : null);
     if (!outlet) return;
     disconnectListObserver();
+    state.activeView = viewName;
 
-    if (viewId === 'hato-lista') {
+    if (viewName !== 'hato-ficha') {
+      if (FOTOS.getScopeSize(PHOTO_SCOPE_FICHA) > 0 || state.fichaPhotosAnimalId !== null || state.fichaPhotosLoaded) {
+        releaseFichaPhotos();
+      }
+    }
+
+    if (viewName === 'hato-lista') {
       outlet.innerHTML = renderListaView();
       return;
     }
-    if (viewId === 'hato-nuevo') {
+    if (viewName === 'hato-nuevo') {
       outlet.innerHTML = renderNuevoView();
       return;
     }
-    if (viewId === 'hato-ficha') {
+    if (viewName === 'hato-ficha') {
+      if (params && params.animalId && params.animalId !== state.selectedAnimalId) {
+        setSelectedAnimalId(params.animalId, params.returnView);
+      } else if (state.fichaPhotosAnimalId && state.fichaPhotosAnimalId !== state.selectedAnimalId) {
+        releaseFichaPhotos();
+      }
       outlet.innerHTML = renderFichaView();
       const needsPhotos = state.selectedAnimalId && (
         !state.fichaPhotosLoaded ||
@@ -2760,19 +2617,24 @@
       );
       if (needsPhotos && !state.fichaPhotosLoading) {
         const targetId = state.selectedAnimalId;
+        const reqToken = fichaPhotosRequestSeq + 1;
         loadFichaPhotos(targetId).then(() => {
-          if (state.selectedAnimalId === targetId) {
+          if (
+            fichaPhotosRequestSeq === reqToken &&
+            state.activeView === 'hato-ficha' &&
+            state.selectedAnimalId === targetId
+          ) {
             host.rerenderCurrentView(false);
           }
         });
       }
       return;
     }
-    if (viewId === 'hato-bajas') {
+    if (viewName === 'hato-bajas') {
       outlet.innerHTML = renderBajasView();
       return;
     }
-    if (viewId === 'hato-lotes') {
+    if (viewName === 'hato-lotes') {
       outlet.innerHTML = renderLotesView();
     }
   }
@@ -2969,25 +2831,36 @@
     updatePhotoSlotDOM(slotNum);
 
     try {
-      const compressed = await compressImageFile(file);
+      const compressed = await FOTOS.compressImageFile(file);
       if (state.formDraft !== sessionDraft) {
         return;
       }
       const prev = state.pendingPhotoSlots[slotNum];
       revokePendingSlotPreview(prev);
 
+      draftPhotoSeq += 1;
+      const previewKey = `draft-slot-${slotNum}-${draftPhotoSeq}`;
+      const previewStamp = String(draftPhotoSeq);
+      const previewUrl = FOTOS.getOrCreateUrl({
+        id: previewKey,
+        blob: compressed.blob,
+        updated_at: previewStamp
+      }, PHOTO_SCOPE_FORM);
+
       state.pendingPhotoSlots[slotNum] = {
         status: 'new',
         existingId: prev && prev.existingId ? prev.existingId : null,
+        previewKey,
+        updated_at: previewStamp,
         blob: compressed.blob,
         mime: compressed.mime,
         size_bytes: compressed.size_bytes,
         width: compressed.width,
         height: compressed.height,
-        previewUrl: URL.createObjectURL(compressed.blob)
+        previewUrl
       };
 
-      host.showToast(`Foto ${slotNum} comprimida (${formatBytesKB(compressed.size_bytes)} · ${getPhotoFormatLabel(compressed.mime)}).`);
+      host.showToast(`Foto ${slotNum} comprimida (${FOTOS.formatBytesKB(compressed.size_bytes)} · ${FOTOS.getPhotoFormatLabel(compressed.mime)}).`);
     } catch (err) {
       if (state.formDraft === sessionDraft) {
         host.reportError(err, `Error procesando foto ${slotNum}`);
@@ -3125,8 +2998,8 @@
       );
 
       // Revocar URLs de fotos eliminadas o reemplazadas tras confirmar la transacción
-      photoIdsToDelete.forEach(revokePhotoCacheEntry);
-      replacedPhotoIds.forEach(revokePhotoCacheEntry);
+      photoIdsToDelete.forEach((id) => FOTOS.revokeById(id));
+      replacedPhotoIds.forEach((id) => FOTOS.revokeById(id));
 
       if (hierroFinal) {
         state.ultimoHierro = hierroFinal;
@@ -3547,8 +3420,13 @@
         state.fichaPhotosLoaded = false;
         state.fichaPhotosError = false;
         state.fichaPhotosErrorMsg = '';
+        const reqToken = fichaPhotosRequestSeq + 1;
         await loadFichaPhotos(targetId);
-        if (state.selectedAnimalId === targetId) {
+        if (
+          fichaPhotosRequestSeq === reqToken &&
+          state.activeView === 'hato-ficha' &&
+          state.selectedAnimalId === targetId
+        ) {
           host.rerenderCurrentView(false);
         }
         return;
@@ -3615,13 +3493,16 @@
         const animal = state.animalsById.get(animalId);
         if (animalId && !state.fichaPhotosError && (!state.fichaPhotosLoaded || state.fichaPhotosAnimalId !== animalId)) {
           await loadFichaPhotos(animalId);
+          if (state.activeView !== 'hato-ficha' || state.selectedAnimalId !== animalId) {
+            return;
+          }
         }
         const photos = state.fichaPhotosAnimalId === animalId ? state.fichaPhotos : [];
         if (photos.length === 0) {
           const fallback = animalId ? state.primaryPhotoByAnimalId.get(animalId) : null;
           if (fallback) {
             openLightbox([{
-              url: getOrCreatePhotoUrl(fallback),
+              url: FOTOS.getOrCreateUrl(fallback, PHOTO_SCOPE_FICHA),
               label: `Chapeta #${animal ? animal.chapeta : ''} · Foto ${fallback.orden || 1}`,
               size_bytes: fallback.size_bytes,
               mime: fallback.mime
@@ -3630,7 +3511,7 @@
           return;
         }
         const lbItems = photos.map((p, i) => ({
-          url: getOrCreatePhotoUrl(p),
+          url: FOTOS.getOrCreateUrl(p, PHOTO_SCOPE_FICHA),
           label: `Chapeta #${animal ? animal.chapeta : ''} · Foto ${p.orden || (i + 1)} de ${photos.length}`,
           size_bytes: p.size_bytes,
           mime: p.mime
@@ -4073,36 +3954,73 @@
   function resetOutletListeners() {
     activeOutletClick = null;
     activeOutletChange = null;
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    if (bajaSearchDebounceTimer) {
+      clearTimeout(bajaSearchDebounceTimer);
+      bajaSearchDebounceTimer = null;
+    }
+    if (bulkSearchDebounceTimer) {
+      clearTimeout(bulkSearchDebounceTimer);
+      bulkSearchDebounceTimer = null;
+    }
     disconnectListObserver();
   }
 
-  function clearOutletHandlers() {
-    resetOutletListeners();
-    clearPhotoUrlCache();
-    state.fichaPhotos = [];
-    state.fichaPhotosAnimalId = null;
-    state.fichaPhotosLoaded = false;
-    state.fichaPhotosError = false;
-    state.fichaPhotosErrorMsg = '';
+  function match(viewName) {
+    return typeof viewName === 'string' && viewName.startsWith('hato-');
   }
 
-  function bindViewEvents(viewId, outlet) {
+  function teardown(_nextViewName) {
+    resetOutletListeners();
+    if (isLightboxOpen()) {
+      closeLightbox({ fromPopState: true });
+    }
+    state.activeView = null;
+    releaseFichaPhotos();
+    FOTOS.revokeAll();
+  }
+
+  function hasUnsavedChanges() {
+    return Boolean(state.activeView === 'hato-nuevo' && isFormDirty());
+  }
+
+  function onBeforeEnter(viewName, _params, options = {}) {
+    if (viewName === 'hato-nuevo' && !(options && options.keepEditing)) {
+      prepareCreateMode();
+    }
+  }
+
+  function bindViewEvents(viewName, _params, outletArg) {
+    const outlet = outletArg || (typeof document !== 'undefined' ? document.getElementById('view-outlet') : null);
     if (!outlet) return;
     resetOutletListeners();
-    if (viewId === 'hato-lista') {
+    if (viewName === 'hato-lista') {
       bindListaEvents(outlet);
-    } else if (viewId === 'hato-nuevo') {
+    } else if (viewName === 'hato-nuevo') {
       bindNuevoEvents(outlet);
-    } else if (viewId === 'hato-ficha') {
+    } else if (viewName === 'hato-ficha') {
       bindFichaEvents(outlet);
-    } else if (viewId === 'hato-bajas') {
+    } else if (viewName === 'hato-bajas') {
       bindBajasEvents(outlet);
-    } else if (viewId === 'hato-lotes') {
+    } else if (viewName === 'hato-lotes') {
       bindLotesEvents(outlet);
     }
   }
 
   global.CG_HATO = Object.freeze({
+    id: 'hato',
+    match,
+    renderView,
+    bindViewEvents,
+    teardown,
+    hasUnsavedChanges,
+    discardUnsavedChanges: discardFormChanges,
+    onBeforeEnter,
+    onAfterDataSync: reloadFromDB,
+    bootstrap: ensureSeededAndLoaded,
     DEFAULT_LOTES,
     init,
     ensureSeededAndLoaded,
@@ -4119,9 +4037,7 @@
     discardFormChanges,
     getHerdSummary,
     applyCategoriaFilterAndOpenList,
-    renderView,
-    bindViewEvents,
-    clearOutletHandlers,
+    clearOutletHandlers: teardown,
     isLightboxOpen,
     closeLightbox
   });
