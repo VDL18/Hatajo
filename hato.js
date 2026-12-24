@@ -94,7 +94,7 @@
     // Ficha detallada
     selectedAnimalId: null,
     fichaReturnView: 'hato-lista',
-    fichaTab: 'datos',
+    fichaSection: null,
     fichaInlinePanel: null,
     fichaPhotos: [],
     fichaPhotosAnimalId: null,
@@ -755,7 +755,7 @@
     if (returnView === 'hato-lista' || returnView === 'hato-bajas') {
       state.fichaReturnView = returnView;
     }
-    state.fichaTab = 'datos';
+    state.fichaSection = null;
     state.fichaInlinePanel = null;
     state.fichaNotice = '';
     if (state.fichaPhotosAnimalId !== state.selectedAnimalId) {
@@ -794,6 +794,63 @@
     state.showInactive = false;
     state.visibleLimit = LIST_PAGE_SIZE;
     host.navigateToView('hato-lista');
+  }
+
+  function applyCategoriaFilterAndOpenList(categoria) {
+    state.filterCategoria = categoria || 'Todas';
+    state.filterLote = 'Todos';
+    state.searchQuery = '';
+    state.showInactive = false;
+    state.visibleLimit = LIST_PAGE_SIZE;
+    host.navigateToView('hato-lista');
+  }
+
+  function getHerdSummary() {
+    const categoryOrder = [
+      { key: 'Vaca', label: 'Vacas', colorVar: '--chart-vaca' },
+      { key: 'Novilla', label: 'Novillas', colorVar: '--chart-novilla' },
+      { key: 'Ternera', label: 'Terneras', colorVar: '--chart-ternera' },
+      { key: 'Ternero', label: 'Terneros', colorVar: '--chart-ternero' },
+      { key: 'Novillo', label: 'Novillos', colorVar: '--chart-novillo' },
+      { key: 'Toro', label: 'Toros', colorVar: '--chart-toro' }
+    ];
+    const countsByKey = new Map();
+    categoryOrder.forEach((c) => countsByKey.set(c.key, 0));
+    let otherCount = 0;
+    let totalActive = 0;
+    let totalInactive = 0;
+
+    state.animals.forEach((a) => {
+      if (a.estado === 'Activo') {
+        totalActive += 1;
+        if (countsByKey.has(a.categoria)) {
+          countsByKey.set(a.categoria, countsByKey.get(a.categoria) + 1);
+        } else {
+          otherCount += 1;
+        }
+      } else {
+        totalInactive += 1;
+      }
+    });
+
+    const byCategory = categoryOrder.map((c) => ({
+      key: c.key,
+      label: c.label,
+      colorVar: c.colorVar,
+      count: countsByKey.get(c.key) || 0
+    }));
+
+    if (otherCount > 0) {
+      byCategory.push({
+        key: 'Otras',
+        label: 'Otras',
+        colorVar: '--chart-otras',
+        count: otherCount
+      });
+    }
+
+    const totalLotes = getEffectiveLotes().length;
+    return { totalActive, totalInactive, totalLotes, byCategory };
   }
 
   /* ========================================================================
@@ -1118,7 +1175,7 @@
           type="search"
           id="input-hato-search"
           class="form-input search-box__input"
-          placeholder="Buscar chapeta, nombre, hierro, raza o lote…"
+          placeholder="Buscar chapeta, nombre o lote…"
           autocomplete="off"
           value="${esc(state.searchQuery)}"
           aria-label="Buscar animales"
@@ -1552,34 +1609,54 @@
     const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
     if (!animal) {
       return `
-        <header class="view-header">
-          <h1 class="view-header__title">Animal no encontrado</h1>
-          <p class="view-header__desc">El registro solicitado no está disponible en la base local.</p>
-        </header>
-        <button type="button" class="btn btn--primary" data-action="back-from-ficha">← Volver a la lista</button>
+        <div class="field-card empty-state" style="margin-top: 14px;">
+          <h1 class="empty-state__title">Animal no encontrado</h1>
+          <p class="empty-state__desc">El registro solicitado no está disponible en la base local.</p>
+          <div class="btn-row" style="justify-content:center;">
+            <button type="button" class="btn btn--primary" data-action="back-from-ficha">← Volver a la lista</button>
+          </div>
+        </div>
       `;
     }
 
-    const backLabel = state.fichaReturnView === 'hato-bajas' ? '← Volver a Bajas/Ventas' : '← Volver a la lista';
     const ageLong = calculateApproxAge(animal.fecha_nacimiento, false);
     const isInactive = animal.estado !== 'Activo';
-    const photos = state.fichaPhotosAnimalId === animal.id ? state.fichaPhotos : [];
+    const loadedPhotos = state.fichaPhotosAnimalId === animal.id ? state.fichaPhotos : [];
+    const primaryFallback = state.primaryPhotoByAnimalId.get(animal.id) || null;
+    const heroPhoto = loadedPhotos.length > 0 ? loadedPhotos[0] : primaryFallback;
+    const heroPhotoUrl = heroPhoto ? getOrCreatePhotoUrl(heroPhoto) : '';
+    const photoCount = loadedPhotos.length > 0 ? loadedPhotos.length : (primaryFallback ? 1 : 0);
 
-    // Crías vinculadas por madre_id o padre_id
+    const displayName = animal.nombre ? animal.nombre : `#${animal.chapeta}`;
+    const isMale = animal.sexo === 'Macho';
+    const sexCode = isMale ? 'M' : 'H';
+    const sexBadgeClass = isMale ? 'ficha-sex-badge ficha-sex-badge--m' : 'ficha-sex-badge ficha-sex-badge--h';
+
+    const ageCompact = calculateApproxAge(animal.fecha_nacimiento, true);
+    const metaParts = animal.nombre
+      ? [`#${esc(animal.chapeta)}`]
+      : [esc(animal.categoria || 'Bovino')];
+    if (animal.raza) metaParts.push(esc(animal.raza));
+    if (ageCompact) metaParts.push(esc(ageCompact));
+    const bannerMetaHTML = metaParts.join(' · ');
+
     const offspring = state.animals.filter((c) => c.madre_id === animal.id || c.padre_id === animal.id);
-
     const madreLinked = animal.madre_id ? state.animalsById.get(animal.madre_id) : null;
     const padreLinked = animal.padre_id ? state.animalsById.get(animal.padre_id) : null;
 
     const effectiveLotes = Array.from(state.lotes);
     if (animal.lote && !effectiveLotes.includes(animal.lote)) effectiveLotes.push(animal.lote);
 
-    const galleryHTML = state.fichaPhotosLoading
-      ? `<div class="ficha-gallery-empty">Cargando fotos…</div>`
-      : (photos.length > 0
-        ? `
-          <div class="ficha-gallery ficha-gallery--count-${Math.min(3, photos.length)}">
-            ${photos.map((p, idx) => {
+    const loteSubtitle = animal.lote ? animal.lote : 'Sin lote asignado';
+    const activeSection = state.fichaSection;
+
+    let detailPanelHTML = '';
+    if (activeSection === 'datos') {
+      const miniGalleryHTML = loadedPhotos.length > 0 ? `
+        <div style="margin-top: 14px;">
+          <span class="form-label" style="display:block; margin-bottom:6px;">Fotografías (${loadedPhotos.length}/3)</span>
+          <div class="ficha-gallery ficha-gallery--count-${Math.min(3, loadedPhotos.length)}">
+            ${loadedPhotos.map((p, idx) => {
               const url = getOrCreatePhotoUrl(p);
               return `
                 <button type="button" class="ficha-gallery__item" data-open-lightbox="${idx}" aria-label="Ampliar foto ${idx + 1} de chapeta ${esc(animal.chapeta)}">
@@ -1589,170 +1666,272 @@
               `;
             }).join('')}
           </div>
-          <p class="form-hint" style="margin-top:6px;">Toque cualquier fotografía para verla ampliada en pantalla completa.</p>
-        `
-        : `
-          <div class="ficha-gallery-empty">
-            ${buildCowPlaceholderSVG()}
-            <span>Sin fotografías registradas</span>
-            <button type="button" class="btn btn--secondary btn--sm" data-action="edit-ficha">+ Agregar fotos</button>
-          </div>
-        `);
-
-    const tabDatosHTML = `
-      <div class="field-card">
-        <h2 class="field-card__title">Resumen del animal</h2>
-        <ul class="spec-list">
-          <li class="spec-list__item"><span class="spec-list__key">Chapeta</span><span class="spec-list__val spec-list__val--strong">#${esc(animal.chapeta)}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Nombre</span><span class="spec-list__val">${esc(animal.nombre || '—')}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Sexo</span><span class="spec-list__val">${esc(animal.sexo || '—')}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Categoría</span><span class="spec-list__val">${esc(animal.categoria || '—')}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Raza / Cruce</span><span class="spec-list__val">${esc(animal.raza || '—')}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Nacimiento</span><span class="spec-list__val">${animal.fecha_nacimiento ? `${esc(formatDateDisplay(animal.fecha_nacimiento))}${ageLong ? ` (${esc(ageLong)})` : ''}` : 'Sin registrar'}</span></li>
-          <li class="spec-list__item"><span class="spec-list__key">Hierro / Marca</span><span class="spec-list__val">${esc(animal.hierro || '—')}</span></li>
-          <li class="spec-list__item">
-            <span class="spec-list__key">Lote actual</span>
-            <span class="spec-list__val">
-              ${animal.lote
-                ? `<button type="button" class="btn-link" data-goto-lote="${esc(animal.lote)}">${esc(animal.lote)} →</button>`
-                : 'Sin lote asignado'}
-            </span>
-          </li>
-          <li class="spec-list__item"><span class="spec-list__key">Estado</span><span class="spec-list__val"><span class="${getEstadoBadgeClass(animal.estado)}">${esc(animal.estado)}</span></span></li>
-          ${animal.observaciones ? `<li class="spec-list__item"><span class="spec-list__key">Observaciones</span><span class="spec-list__val spec-list__val--prose">${esc(animal.observaciones)}</span></li>` : ''}
-        </ul>
-      </div>
-
-      <div class="field-card">
-        <h2 class="field-card__title">Genealogía</h2>
-        <ul class="spec-list">
-          <li class="spec-list__item">
-            <span class="spec-list__key">Madre</span>
-            <span class="spec-list__val">
-              ${madreLinked
-                ? `<button type="button" class="btn-link" data-open-ficha="${esc(madreLinked.id)}">#${esc(madreLinked.chapeta)}${madreLinked.nombre ? ` (${esc(madreLinked.nombre)})` : ''} →</button>`
-                : esc(animal.madre || 'Sin registrar')}
-            </span>
-          </li>
-          <li class="spec-list__item">
-            <span class="spec-list__key">Padre</span>
-            <span class="spec-list__val">
-              ${padreLinked
-                ? `<button type="button" class="btn-link" data-open-ficha="${esc(padreLinked.id)}">#${esc(padreLinked.chapeta)}${padreLinked.nombre ? ` (${esc(padreLinked.nombre)})` : ''} →</button>`
-                : esc(animal.padre || 'Sin registrar')}
-            </span>
-          </li>
-          <li class="spec-list__item">
-            <span class="spec-list__key">Crías (${offspring.length})</span>
-            <span class="spec-list__val">
-              ${offspring.length > 0
-                ? offspring.map((c) => `<button type="button" class="chip-link" data-open-ficha="${esc(c.id)}">#${esc(c.chapeta)}${c.nombre ? ` ${esc(c.nombre)}` : ''}</button>`).join(' ')
-                : 'Ninguna cría vinculada aún'}
-            </span>
-          </li>
-        </ul>
-        <p class="form-hint" style="margin-top:10px;">
-          Registro creado: ${esc(host.formatDateTimeLocal(animal.created_at))} · Última actualización: ${esc(host.formatDateTimeLocal(animal.updated_at))}
-        </p>
-      </div>
-    `;
-
-    const tabReproHTML = `
-      <div class="field-card field-card--earth">
-        <div class="field-card__header">
-          <div>
-            <h2 class="field-card__title">Historial Reproductivo (Fase 3)</h2>
-            <p class="field-card__subtitle">Sección reservada para celos (regla AM/PM), protocolos IATF, servicios, palpaciones y partos vinculados a chapeta <strong>#${esc(animal.chapeta)}</strong>.</p>
-          </div>
-          <span class="phase-badge">Fase 3</span>
         </div>
-        <p class="form-hint">Almacén preparado en ControlGanaderoDB: <code>reproduccion</code> (índice <code>animal_id</code>).</p>
-      </div>
-    `;
+      ` : '';
 
-    const tabManejoHTML = `
-      <div class="field-card field-card--earth">
-        <div class="field-card__header">
-          <div>
-            <h2 class="field-card__title">Pesajes y Sanidad (Fase 4)</h2>
-            <p class="field-card__subtitle">Sección reservada para pesajes periódicos, cálculo de GDP, vacunaciones, tratamientos y retiros de chapeta <strong>#${esc(animal.chapeta)}</strong>.</p>
+      detailPanelHTML = `
+        <section id="ficha-detail-panel" class="field-card ficha-detail-panel" aria-label="Datos generales del animal">
+          <div class="ficha-detail-head">
+            <h2 class="field-card__title">Datos generales</h2>
+            <button type="button" class="btn-link" data-action="close-ficha-section">Cerrar</button>
           </div>
-          <span class="phase-badge">Fase 4</span>
-        </div>
-        <p class="form-hint">Almacenes preparados en ControlGanaderoDB: <code>pesajes</code> y <code>manejo_sanidad</code> (índice <code>animal_id</code>).</p>
-      </div>
-    `;
+          <ul class="spec-list">
+            <li class="spec-list__item"><span class="spec-list__key">Chapeta</span><span class="spec-list__val spec-list__val--strong">#${esc(animal.chapeta)}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Nombre</span><span class="spec-list__val">${esc(animal.nombre || '—')}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Sexo</span><span class="spec-list__val">${esc(animal.sexo || '—')}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Categoría</span><span class="spec-list__val">${esc(animal.categoria || '—')}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Raza / Cruce</span><span class="spec-list__val">${esc(animal.raza || '—')}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Nacimiento</span><span class="spec-list__val">${animal.fecha_nacimiento ? `${esc(formatDateDisplay(animal.fecha_nacimiento))}${ageLong ? ` (${esc(ageLong)})` : ''}` : 'Sin registrar'}</span></li>
+            <li class="spec-list__item"><span class="spec-list__key">Hierro / Marca</span><span class="spec-list__val">${esc(animal.hierro || '—')}</span></li>
+            <li class="spec-list__item">
+              <span class="spec-list__key">Lote actual</span>
+              <span class="spec-list__val">
+                ${animal.lote
+                  ? `<button type="button" class="btn-link" data-goto-lote="${esc(animal.lote)}">${esc(animal.lote)} →</button>`
+                  : 'Sin lote asignado'}
+              </span>
+            </li>
+            <li class="spec-list__item"><span class="spec-list__key">Estado</span><span class="spec-list__val"><span class="${getEstadoBadgeClass(animal.estado)}">${esc(animal.estado)}</span></span></li>
+            ${animal.observaciones ? `<li class="spec-list__item"><span class="spec-list__key">Observaciones</span><span class="spec-list__val spec-list__val--prose">${esc(animal.observaciones)}</span></li>` : ''}
+          </ul>
+
+          <div style="margin-top: 16px;">
+            <h3 class="field-card__title" style="font-size: 0.98rem;">Genealogía</h3>
+            <ul class="spec-list">
+              <li class="spec-list__item">
+                <span class="spec-list__key">Madre</span>
+                <span class="spec-list__val">
+                  ${madreLinked
+                    ? `<button type="button" class="btn-link" data-open-ficha="${esc(madreLinked.id)}">#${esc(madreLinked.chapeta)}${madreLinked.nombre ? ` (${esc(madreLinked.nombre)})` : ''} →</button>`
+                    : esc(animal.madre || 'Sin registrar')}
+                </span>
+              </li>
+              <li class="spec-list__item">
+                <span class="spec-list__key">Padre</span>
+                <span class="spec-list__val">
+                  ${padreLinked
+                    ? `<button type="button" class="btn-link" data-open-ficha="${esc(padreLinked.id)}">#${esc(padreLinked.chapeta)}${padreLinked.nombre ? ` (${esc(padreLinked.nombre)})` : ''} →</button>`
+                    : esc(animal.padre || 'Sin registrar')}
+                </span>
+              </li>
+              <li class="spec-list__item">
+                <span class="spec-list__key">Crías (${offspring.length})</span>
+                <span class="spec-list__val">
+                  ${offspring.length > 0
+                    ? offspring.map((c) => `<button type="button" class="chip-link" data-open-ficha="${esc(c.id)}">#${esc(c.chapeta)}${c.nombre ? ` ${esc(c.nombre)}` : ''}</button>`).join(' ')
+                    : 'Ninguna cría vinculada aún'}
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          ${miniGalleryHTML}
+
+          <p class="form-hint" style="margin-top: 12px;">
+            Creado: ${esc(host.formatDateTimeLocal(animal.created_at))} · Actualizado: ${esc(host.formatDateTimeLocal(animal.updated_at))}
+          </p>
+
+          <div class="ficha-actions-pair">
+            <button type="button" class="btn btn--primary" data-action="edit-ficha">Editar ficha</button>
+            <button type="button" class="btn btn--secondary" data-action="toggle-lote-panel">Cambiar de lote</button>
+          </div>
+
+          ${state.fichaInlinePanel === 'cambiar-lote' ? `
+            <form id="ficha-lote-form" class="inline-panel">
+              <label class="form-label" for="ficha-select-lote">Nuevo lote para #${esc(animal.chapeta)}</label>
+              <select id="ficha-select-lote" class="form-input form-select">
+                <option value=""${!animal.lote ? ' selected' : ''}>Sin lote asignado</option>
+                ${effectiveLotes.map((l) => `<option value="${esc(l)}"${animal.lote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+              </select>
+              <div class="btn-row">
+                <button type="submit" class="btn btn--primary">Guardar lote</button>
+                <button type="button" class="btn btn--secondary" data-action="close-inline-panel">Cancelar</button>
+              </div>
+            </form>
+          ` : ''}
+        </section>
+      `;
+    } else if (activeSection === 'repro') {
+      detailPanelHTML = `
+        <section id="ficha-detail-panel" class="field-card field-card--earth ficha-detail-panel" aria-label="Reproducción">
+          <div class="ficha-detail-head">
+            <h2 class="field-card__title">Reproducción e IA</h2>
+            <span class="phase-badge">Fase 3</span>
+          </div>
+          <p class="field-card__subtitle">
+            Espacio preparado para el historial reproductivo de <strong>#${esc(animal.chapeta)}</strong>: detección de celos (regla AM/PM), protocolos IATF, inseminación artificial, palpaciones y partos.
+          </p>
+          <p class="form-hint" style="margin-top: 8px;">Almacén preparado en ControlGanaderoDB: <code>reproduccion</code> (índice <code>animal_id</code>).</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn--secondary btn--sm" data-action="close-ficha-section">Cerrar</button>
+          </div>
+        </section>
+      `;
+    } else if (activeSection === 'pesajes') {
+      detailPanelHTML = `
+        <section id="ficha-detail-panel" class="field-card field-card--earth ficha-detail-panel" aria-label="Pesajes y producción">
+          <div class="ficha-detail-head">
+            <h2 class="field-card__title">Pesajes y producción</h2>
+            <span class="phase-badge">Fase 4</span>
+          </div>
+          <p class="field-card__subtitle">
+            Espacio preparado para la curva de peso, registros de báscula y ganancia diaria de peso (GDP) de <strong>#${esc(animal.chapeta)}</strong>.
+          </p>
+          <p class="form-hint" style="margin-top: 8px;">Almacén preparado en ControlGanaderoDB: <code>pesajes</code> (índice <code>animal_id</code>).</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn--secondary btn--sm" data-action="close-ficha-section">Cerrar</button>
+          </div>
+        </section>
+      `;
+    } else if (activeSection === 'sanidad') {
+      detailPanelHTML = `
+        <section id="ficha-detail-panel" class="field-card field-card--earth ficha-detail-panel" aria-label="Sanidad">
+          <div class="ficha-detail-head">
+            <h2 class="field-card__title">Sanidad y tratamientos</h2>
+            <span class="phase-badge">Fase 4</span>
+          </div>
+          <p class="field-card__subtitle">
+            Estado actual: <span class="${getEstadoBadgeClass(animal.estado)}">${esc(animal.estado)}</span>. Espacio preparado para vacunas, desparasitaciones, tratamientos veterinarios y días de retiro de <strong>#${esc(animal.chapeta)}</strong>.
+          </p>
+          <p class="form-hint" style="margin-top: 8px;">Almacén preparado en ControlGanaderoDB: <code>manejo_sanidad</code> (índice <code>animal_id</code>).</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn--secondary btn--sm" data-action="close-ficha-section">Cerrar</button>
+          </div>
+        </section>
+      `;
+    }
 
     return `
-      <div class="ficha-topbar">
-        <button type="button" class="btn btn--secondary" data-action="back-from-ficha">${esc(backLabel)}</button>
+      <div class="ficha-banner">
+        ${heroPhotoUrl
+          ? `<button type="button" class="ficha-banner__media-btn" data-open-lightbox="0" aria-label="Ampliar galería de fotos de chapeta ${esc(animal.chapeta)}">
+               <img class="ficha-banner__img" src="${esc(heroPhotoUrl)}" alt="Foto principal de #${esc(animal.chapeta)}" decoding="async">
+             </button>`
+          : `<div class="ficha-banner__placeholder" aria-hidden="true">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                 <path d="M4 7c-1.5-1.5-1.5-3.5 0-4.5 1 1.5 2.5 2.5 4.5 3h7c2-.5 3.5-1.5 4.5-3 1.5 1 1.5 3 0 4.5"/>
+                 <path d="M6 7h12l1.5 6.5L17 20H7l-2.5-6.5L6 7z"/>
+                 <circle cx="9.5" cy="12" r="1" fill="currentColor"/>
+                 <circle cx="14.5" cy="12" r="1" fill="currentColor"/>
+                 <path d="M9.5 16.5h5"/>
+               </svg>
+             </div>`}
+
+        <div class="ficha-banner__scrim" aria-hidden="true"></div>
+
+        <div class="ficha-banner__top-controls">
+          <button type="button" class="ficha-banner__circle-btn" data-action="back-from-ficha" aria-label="Volver">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+          <div class="ficha-banner__top-right">
+            <button type="button" class="ficha-banner__circle-btn" data-action="edit-ficha" aria-label="Editar ficha del animal" title="Editar ficha">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="ficha-banner__overlay">
+          <div class="ficha-banner__title-row">
+            <h1 class="ficha-banner__title">${esc(displayName)}</h1>
+            <span class="${sexBadgeClass}" title="${esc(animal.sexo || 'Hembra')}" aria-label="Sexo: ${esc(animal.sexo || 'Hembra')}">${sexCode}</span>
+            ${isInactive ? `<span class="${getEstadoBadgeClass(animal.estado)}">${esc(animal.estado)}</span>` : ''}
+          </div>
+          <p class="ficha-banner__meta">${bannerMetaHTML}</p>
+        </div>
+
+        ${photoCount > 0
+          ? `<button type="button" class="ficha-banner__photo-pill" data-open-lightbox="0" aria-label="Abrir galería (${photoCount} de 3 fotos)">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                 <circle cx="12" cy="13" r="4"/>
+               </svg>
+               <span>1/${photoCount} ${photoCount === 1 ? 'foto' : 'fotos'}</span>
+             </button>`
+          : `<button type="button" class="ficha-banner__photo-pill" data-action="edit-ficha" aria-label="Agregar fotos del animal">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                 <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                 <circle cx="12" cy="13" r="4"/>
+               </svg>
+               <span>+ Fotos</span>
+             </button>`}
       </div>
 
-      <article class="field-card field-card--highlight ficha-hero">
-        <div class="ficha-hero__head">
-          <div>
-            <span class="ficha-hero__chapeta">#${esc(animal.chapeta)}</span>
-            ${animal.nombre ? `<h1 class="ficha-hero__nombre">${esc(animal.nombre)}</h1>` : `<h1 class="ficha-hero__nombre">${esc(animal.categoria || 'Bovino')}</h1>`}
-            <div class="animal-card__meta" style="margin-top:6px;">
-              <span class="meta-pill meta-pill--cat">${esc(animal.categoria || '—')}</span>
-              ${animal.raza ? `<span class="meta-pill">${esc(animal.raza)}</span>` : ''}
-              <span class="meta-pill meta-pill--lote">${esc(animal.lote || 'Sin lote')}</span>
-              ${ageLong ? `<span class="meta-pill meta-pill--age">${esc(ageLong)}</span>` : ''}
-              <span class="${getEstadoBadgeClass(animal.estado)}">${esc(animal.estado)}</span>
-            </div>
+      ${state.fichaNotice ? `<div class="status-banner status-banner--ok" role="status" style="margin-top:0; margin-bottom:14px;">${esc(state.fichaNotice)}</div>` : ''}
+
+      ${isInactive ? `
+        <div class="baja-summary-box">
+          <strong>Salida registrada: ${esc(animal.estado)}</strong>
+          <div class="baja-summary-box__meta">
+            ${animal.fecha_baja ? `Fecha: ${esc(formatDateDisplay(animal.fecha_baja))}` : ''}
+            ${animal.valor_venta !== null && typeof animal.valor_venta !== 'undefined' && animal.valor_venta !== '' ? ` · Valor: <strong>${esc(formatCOP(animal.valor_venta))}</strong>` : ''}
           </div>
+          ${animal.motivo_baja ? `<div>Motivo: ${esc(animal.motivo_baja)}</div>` : ''}
         </div>
+      ` : ''}
 
-        <div class="ficha-gallery-wrap">
-          ${galleryHTML}
-        </div>
+      <div class="ficha-grid-2x2" role="region" aria-label="Secciones de la ficha del animal">
+        <button type="button" class="ficha-tile${activeSection === 'datos' ? ' is-active' : ''}" data-ficha-section="datos" aria-expanded="${activeSection === 'datos' ? 'true' : 'false'}">
+          <span class="ficha-tile__icon ficha-tile__icon--datos" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="8" y1="13" x2="16" y2="13"/>
+              <line x1="8" y1="17" x2="13" y2="17"/>
+            </svg>
+          </span>
+          <span class="ficha-tile__title">Datos generales</span>
+          <span class="ficha-tile__sub">${esc(loteSubtitle)}</span>
+        </button>
 
-        ${state.fichaNotice ? `<div class="status-banner status-banner--ok" role="status">${esc(state.fichaNotice)}</div>` : ''}
+        <button type="button" class="ficha-tile${activeSection === 'repro' ? ' is-active' : ''}" data-ficha-section="repro" aria-expanded="${activeSection === 'repro' ? 'true' : 'false'}">
+          <span class="ficha-tile__icon ficha-tile__icon--repro" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="10" r="6"/>
+              <path d="M12 16v6"/>
+              <path d="M9 19h6"/>
+            </svg>
+          </span>
+          <span class="ficha-tile__title">Reproducción</span>
+          <span class="ficha-tile__sub">Fase 3</span>
+        </button>
 
-        ${isInactive ? `
-          <div class="baja-summary-box">
-            <strong>Salida registrada: ${esc(animal.estado)}</strong>
-            <div class="baja-summary-box__meta">
-              ${animal.fecha_baja ? `Fecha: ${esc(formatDateDisplay(animal.fecha_baja))}` : ''}
-              ${animal.valor_venta !== null && typeof animal.valor_venta !== 'undefined' && animal.valor_venta !== '' ? ` · Valor: <strong>${esc(formatCOP(animal.valor_venta))}</strong>` : ''}
-            </div>
-            ${animal.motivo_baja ? `<div>Motivo: ${esc(animal.motivo_baja)}</div>` : ''}
-          </div>
-        ` : ''}
+        <button type="button" class="ficha-tile${activeSection === 'pesajes' ? ' is-active' : ''}" data-ficha-section="pesajes" aria-expanded="${activeSection === 'pesajes' ? 'true' : 'false'}">
+          <span class="ficha-tile__icon ficha-tile__icon--pesajes" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 17 9 11 13 15 21 7"/>
+              <polyline points="15 7 21 7 21 13"/>
+            </svg>
+          </span>
+          <span class="ficha-tile__title">Pesajes y producción</span>
+          <span class="ficha-tile__sub">Fase 4</span>
+        </button>
 
-        <div class="ficha-actions-grid">
-          <button type="button" class="btn btn--primary" data-action="edit-ficha">Editar ficha</button>
-          <button type="button" class="btn btn--secondary" data-action="toggle-lote-panel">Cambiar de lote</button>
-          ${isInactive
-            ? `<button type="button" class="btn btn--earth" data-action="reactivate-ficha">Reactivar animal</button>`
-            : `<button type="button" class="btn btn--danger" data-action="toggle-baja-panel">Registrar baja/venta</button>`}
-        </div>
+        <button type="button" class="ficha-tile${activeSection === 'sanidad' ? ' is-active' : ''}" data-ficha-section="sanidad" aria-expanded="${activeSection === 'sanidad' ? 'true' : 'false'}">
+          <span class="ficha-tile__icon ficha-tile__icon--sanidad" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="M12 8v6"/>
+              <path d="M9 11h6"/>
+            </svg>
+          </span>
+          <span class="ficha-tile__title">Sanidad</span>
+          <span class="ficha-tile__sub">Estado: ${esc(animal.estado)}</span>
+        </button>
+      </div>
 
-        ${state.fichaInlinePanel === 'cambiar-lote' ? `
-          <form id="ficha-lote-form" class="inline-panel">
-            <label class="form-label" for="ficha-select-lote">Nuevo lote para #${esc(animal.chapeta)}</label>
-            <select id="ficha-select-lote" class="form-input form-select">
-              <option value=""${!animal.lote ? ' selected' : ''}>Sin lote asignado</option>
-              ${effectiveLotes.map((l) => `<option value="${esc(l)}"${animal.lote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
-            </select>
-            <div class="btn-row">
-              <button type="submit" class="btn btn--primary">Guardar lote</button>
-              <button type="button" class="btn btn--secondary" data-action="close-inline-panel">Cancelar</button>
-            </div>
-          </form>
-        ` : ''}
+      ${detailPanelHTML}
+
+      <div class="ficha-baja-footer">
+        ${isInactive
+          ? `<button type="button" class="btn btn--earth btn--full" data-action="reactivate-ficha">Reactivar animal</button>`
+          : `<button type="button" class="btn btn--danger-outline btn--full" data-action="toggle-baja-panel">Registrar baja / venta</button>`}
 
         ${state.fichaInlinePanel === 'baja' && !isInactive ? renderBajaFormHTML(animal.id, 'ficha', false) : ''}
-      </article>
-
-      <div class="ficha-tabs" role="tablist" aria-label="Secciones de la ficha">
-        <button type="button" role="tab" class="ficha-tab${state.fichaTab === 'datos' ? ' is-active' : ''}" data-ficha-tab="datos" aria-selected="${state.fichaTab === 'datos' ? 'true' : 'false'}">Datos</button>
-        <button type="button" role="tab" class="ficha-tab${state.fichaTab === 'repro' ? ' is-active' : ''}" data-ficha-tab="repro" aria-selected="${state.fichaTab === 'repro' ? 'true' : 'false'}">Reproducción (F3)</button>
-        <button type="button" role="tab" class="ficha-tab${state.fichaTab === 'manejo' ? ' is-active' : ''}" data-ficha-tab="manejo" aria-selected="${state.fichaTab === 'manejo' ? 'true' : 'false'}">Pesajes y Sanidad (F4)</button>
-      </div>
-
-      <div class="ficha-tab-panel">
-        ${state.fichaTab === 'repro' ? tabReproHTML : (state.fichaTab === 'manejo' ? tabManejoHTML : tabDatosHTML)}
       </div>
     `;
   }
@@ -2897,9 +3076,24 @@
         return;
       }
 
-      const tabBtn = e.target.closest('[data-ficha-tab]');
-      if (tabBtn) {
-        state.fichaTab = tabBtn.getAttribute('data-ficha-tab') || 'datos';
+      const sectionBtn = e.target.closest('[data-ficha-section]');
+      if (sectionBtn) {
+        const target = sectionBtn.getAttribute('data-ficha-section') || 'datos';
+        state.fichaSection = state.fichaSection === target ? null : target;
+        state.fichaInlinePanel = null;
+        host.rerenderCurrentView(false);
+        if (state.fichaSection) {
+          const panel = document.getElementById('ficha-detail-panel');
+          if (panel && typeof panel.scrollIntoView === 'function') {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-action="close-ficha-section"]')) {
+        state.fichaSection = null;
+        state.fichaInlinePanel = null;
         host.rerenderCurrentView(false);
         return;
       }
@@ -2907,8 +3101,24 @@
       const lbBtn = e.target.closest('[data-open-lightbox]');
       if (lbBtn) {
         const idx = Number(lbBtn.getAttribute('data-open-lightbox')) || 0;
-        const animal = state.animalsById.get(state.selectedAnimalId);
-        const photos = state.fichaPhotosAnimalId === state.selectedAnimalId ? state.fichaPhotos : [];
+        const animalId = state.selectedAnimalId;
+        const animal = state.animalsById.get(animalId);
+        if (animalId && state.fichaPhotosAnimalId !== animalId) {
+          await loadFichaPhotos(animalId);
+        }
+        const photos = state.fichaPhotosAnimalId === animalId ? state.fichaPhotos : [];
+        if (photos.length === 0) {
+          const fallback = animalId ? state.primaryPhotoByAnimalId.get(animalId) : null;
+          if (fallback) {
+            openLightbox([{
+              url: getOrCreatePhotoUrl(fallback),
+              label: `Chapeta #${animal ? animal.chapeta : ''} · Foto ${fallback.orden || 1}`,
+              size_bytes: fallback.size_bytes,
+              mime: fallback.mime
+            }], 0, lbBtn);
+          }
+          return;
+        }
         const lbItems = photos.map((p, i) => ({
           url: getOrCreatePhotoUrl(p),
           label: `Chapeta #${animal ? animal.chapeta : ''} · Foto ${p.orden || (i + 1)} de ${photos.length}`,
@@ -3382,6 +3592,8 @@
     prepareEditMode,
     setSelectedAnimalId,
     getSelectedAnimalId,
+    getHerdSummary,
+    applyCategoriaFilterAndOpenList,
     renderView,
     bindViewEvents,
     clearOutletHandlers,

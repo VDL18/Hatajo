@@ -255,7 +255,7 @@
       id: 'oscuro',
       name: 'Oscuro',
       desc: 'Carbón nocturno',
-      themeColor: '#111714'
+      themeColor: '#1C5F3B'
     }
   ]);
 
@@ -285,7 +285,8 @@
     lastMergeSummary: null,
     lastMergeError: '',
     lastExportNotice: '',
-    lastFincaNotice: ''
+    lastFincaNotice: '',
+    selectedAgendaDate: ''
   };
 
   let toastTimer = null;
@@ -442,11 +443,16 @@
     const drawerOperador = document.getElementById('drawer-operador-subtitle');
 
     const displayFinca = state.fincaNombre.trim() || 'Control Ganadero';
+    const currentViewDef = VIEWS[state.currentView];
+    const topTitle = state.currentView === 'inicio-alertas'
+      ? displayFinca
+      : (currentViewDef ? currentViewDef.title : displayFinca);
+
     const displayOperador = state.operadorNombre.trim()
       ? `Operador: ${state.operadorNombre.trim()}`
-      : 'Fase 2 · Hato offline activo';
+      : 'Operador: Sin configurar';
 
-    if (topFinca) topFinca.textContent = displayFinca;
+    if (topFinca) topFinca.textContent = topTitle;
     if (topMeta) topMeta.textContent = displayOperador;
     if (drawerFinca) drawerFinca.textContent = displayFinca;
     if (drawerOperador) {
@@ -469,10 +475,10 @@
     if (badge && text) {
       if (isOnline) {
         badge.classList.remove('conn-badge--offline');
-        text.textContent = 'Online';
+        text.textContent = state.swReady ? 'Online · Offline listo' : 'Online';
       } else {
         badge.classList.add('conn-badge--offline');
-        text.textContent = 'Modo offline listo';
+        text.textContent = 'Sin señal · Offline listo';
       }
     }
 
@@ -964,6 +970,260 @@
   }
 
   /* ========================================================================
+     Portada "Inicio" Renovada (Fase 2.6 — Datos Reales del Hato + Dona SVG)
+     ======================================================================== */
+
+  function toLocalISODate(dateObj) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function getCurrentWeekDays() {
+    const now = new Date();
+    const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayISO = toLocalISODate(todayMid);
+    const startOfWeek = new Date(todayMid);
+    startOfWeek.setDate(todayMid.getDate() - todayMid.getDay()); // Domingo = 0
+
+    const letters = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
+    const days = [];
+    for (let i = 0; i < 7; i += 1) {
+      const dt = new Date(startOfWeek);
+      dt.setDate(startOfWeek.getDate() + i);
+      const iso = toLocalISODate(dt);
+      days.push({
+        iso,
+        letter: letters[i],
+        dayNum: dt.getDate(),
+        dateObj: dt,
+        isToday: iso === todayISO,
+        hasEvents: false
+      });
+    }
+
+    const rawMonth = todayMid.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
+    const monthLabel = rawMonth ? rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1) : rawMonth;
+    return { todayISO, monthLabel, days };
+  }
+
+  function formatAgendaDateLabel(isoDate, todayISO) {
+    if (!isoDate || isoDate === todayISO) {
+      const parts = (todayISO || toLocalISODate(new Date())).split('-').map(Number);
+      const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+      const dayText = dt.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
+      return `Hoy · ${dayText}`;
+    }
+    const parts = isoDate.split('-').map(Number);
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    if (Number.isNaN(dt.getTime())) return isoDate;
+    return dt.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  function renderInicioWeekHero() {
+    const { todayISO, monthLabel, days } = getCurrentWeekDays();
+    const selectedISO = state.selectedAgendaDate && days.some((d) => d.iso === state.selectedAgendaDate)
+      ? state.selectedAgendaDate
+      : todayISO;
+    state.selectedAgendaDate = selectedISO;
+
+    const cellsHTML = days.map((day) => {
+      const isSelected = day.iso === selectedISO;
+      const cls = [
+        'week-day',
+        day.isToday ? 'is-today' : '',
+        isSelected ? 'is-selected' : '',
+        day.hasEvents ? 'has-events' : ''
+      ].filter(Boolean).join(' ');
+      const fullLabel = day.dateObj.toLocaleDateString('es-CO', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long'
+      });
+      return `
+        <button
+          type="button"
+          class="${cls}"
+          data-week-date="${escapeHTML(day.iso)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+          aria-label="${escapeHTML(fullLabel)}${day.isToday ? ' (hoy)' : ''}"
+        >
+          <span class="week-day__letter" aria-hidden="true">${day.letter}</span>
+          <span class="week-day__num">${day.dayNum}</span>
+          <span class="week-day__dot" aria-hidden="true"></span>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <section class="inicio-week-hero" aria-label="Semana actual">
+        <div class="inicio-week-hero__inner">
+          <p class="inicio-week-hero__month">${escapeHTML(monthLabel)}</p>
+          <div class="week-strip">${cellsHTML}</div>
+        </div>
+      </section>
+    `;
+  }
+
+  function buildDonutSVG(byCategory, totalActive) {
+    const r = 66;
+    const cx = 90;
+    const cy = 90;
+    const circumference = 2 * Math.PI * r;
+    const nonZero = byCategory.filter((c) => c.count > 0);
+    const gap = nonZero.length > 1 ? 2.5 : 0;
+
+    let offset = 0;
+    const arcsHTML = nonZero.map((cat) => {
+      const rawLen = (cat.count / totalActive) * circumference;
+      const drawLen = Math.max(2, rawLen - gap);
+      const seg = `
+        <circle
+          cx="${cx}"
+          cy="${cy}"
+          r="${r}"
+          fill="none"
+          stroke="var(${cat.colorVar})"
+          stroke-width="22"
+          stroke-dasharray="${drawLen.toFixed(2)} ${circumference.toFixed(2)}"
+          stroke-dashoffset="${(-offset).toFixed(2)}"
+          stroke-linecap="butt"
+          transform="rotate(-90 ${cx} ${cy})"
+        ><title>${escapeHTML(cat.label)}: ${cat.count}</title></circle>
+      `;
+      offset += rawLen;
+      return seg;
+    }).join('');
+
+    return `
+      <div class="donut-svg-wrap">
+        <svg class="donut-svg" viewBox="0 0 180 180" role="img" aria-label="Distribución de ${totalActive} animales activos por categoría">
+          <circle class="donut-svg__track" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke-width="22"/>
+          ${arcsHTML}
+        </svg>
+        <div class="donut-center" aria-hidden="true">
+          <span class="donut-center__num">${totalActive}</span>
+          <span class="donut-center__label">${totalActive === 1 ? 'activo' : 'activos'}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderInicioDashboardView() {
+    const summary = window.CG_HATO && typeof window.CG_HATO.getHerdSummary === 'function'
+      ? window.CG_HATO.getHerdSummary()
+      : { totalActive: 0, totalInactive: 0, totalLotes: 0, byCategory: [] };
+
+    const fincaDisplay = state.fincaNombre.trim() || 'Mi finca ganadera';
+    const hasFincaName = Boolean(state.fincaNombre.trim());
+    const { todayISO } = getCurrentWeekDays();
+    const selectedISO = state.selectedAgendaDate || todayISO;
+    const agendaDateLabel = formatAgendaDateLabel(selectedISO, todayISO);
+    const isTodaySelected = selectedISO === todayISO;
+
+    const donutBlockHTML = summary.totalActive > 0
+      ? `
+        <div class="donut-layout">
+          ${buildDonutSVG(summary.byCategory, summary.totalActive)}
+          <div class="donut-legend">
+            ${summary.byCategory.map((cat) => {
+              const disabledAttr = cat.count === 0 ? ' disabled' : '';
+              return `
+                <button type="button" class="donut-legend__item" data-goto-cat="${escapeHTML(cat.key)}"${disabledAttr}>
+                  <span class="donut-legend__left">
+                    <span class="donut-legend__swatch" style="background-color: var(${cat.colorVar});" aria-hidden="true"></span>
+                    <span class="donut-legend__name">${escapeHTML(cat.label)}</span>
+                  </span>
+                  <span class="donut-legend__val">${cat.count}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `
+      : `
+        <div class="donut-empty">
+          <div class="donut-empty__ring" aria-hidden="true">0</div>
+          <h3 class="donut-empty__title">Aún no hay animales activos</h3>
+          <p class="donut-empty__desc">Registre su primer bovino para ver la distribución real de su hato por categoría.</p>
+          <button type="button" class="btn btn--primary btn--sm" data-action="inicio-new-animal">+ Registrar primer animal</button>
+        </div>
+      `;
+
+    return `
+      <article class="field-card farm-summary-card">
+        <div class="farm-summary-card__head">
+          <div>
+            <span class="farm-summary-card__kicker">Resumen de la finca</span>
+            <h1 class="farm-summary-card__title">${escapeHTML(fincaDisplay)}</h1>
+          </div>
+          <button type="button" class="btn btn--primary btn--sm" data-action="inicio-new-animal">
+            <span>+ Nuevo animal</span>
+          </button>
+        </div>
+
+        <div class="farm-summary-stats">
+          <button type="button" class="summary-kpi" data-goto-view="hato-lista">
+            <span class="summary-kpi__num">${summary.totalActive}</span>
+            <span class="summary-kpi__label">${summary.totalActive === 1 ? 'Animal activo' : 'Animales activos'}</span>
+          </button>
+          <button type="button" class="summary-kpi" data-goto-view="hato-lotes">
+            <span class="summary-kpi__num">${summary.totalLotes}</span>
+            <span class="summary-kpi__label">${summary.totalLotes === 1 ? 'Lote registrado' : 'Lotes registrados'}</span>
+          </button>
+        </div>
+
+        ${!hasFincaName ? `
+          <p class="farm-summary-card__config-hint">
+            <button type="button" class="btn-link" data-goto-view="reportes-copias">Configurar nombre de la finca y operador →</button>
+          </p>
+        ` : ''}
+      </article>
+
+      <article class="field-card donut-card">
+        <div class="field-card__header" style="margin-bottom: 6px;">
+          <div>
+            <h2 class="field-card__title">Inventario de animales</h2>
+            <p class="field-card__subtitle">Distribución actual del hato activo por categoría.</p>
+          </div>
+        </div>
+        ${donutBlockHTML}
+      </article>
+
+      <article class="field-card agenda-card">
+        <div class="field-card__header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="field-card__title">${isTodaySelected ? 'Agenda y alertas de hoy' : 'Agenda del día'}</h2>
+          </div>
+          <span class="agenda-date-pill">${escapeHTML(agendaDateLabel)}</span>
+        </div>
+
+        <div class="agenda-empty">
+          <span class="agenda-empty__icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="3"/>
+              <line x1="16" y1="2" x2="16" y2="6"/>
+              <line x1="8" y1="2" x2="8" y2="6"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+          </span>
+          <div class="agenda-empty__body">
+            <p class="agenda-empty__title">Sin eventos programados aún</p>
+            <p class="agenda-empty__desc">Aquí aparecerán automáticamente los próximos partos, protocolos IATF, vacunas y retiros sanitarios en las Fases 3 y 4.</p>
+          </div>
+        </div>
+
+        <div class="agenda-quick-links">
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-partos">Próximos partos · F3</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-iatf">Tareas IATF · F3</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-retiros">Retiros · F4</button>
+        </div>
+      </article>
+    `;
+  }
+
+  /* ========================================================================
      Acciones del Módulo Funcional Fase 1 (Guardar Config, Exportar, Fusionar)
      ======================================================================== */
 
@@ -1121,6 +1381,32 @@
           if (choice) applyTheme(choice, { notify: true });
         });
       });
+
+      outlet.querySelectorAll('[data-goto-view]').forEach((btn) => {
+        if (btn === gotoBtn) return;
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-goto-view');
+          if (target) navigateToView(target);
+        });
+      });
+
+      outlet.querySelectorAll('[data-action="inicio-new-animal"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (window.CG_HATO && typeof window.CG_HATO.prepareCreateMode === 'function') {
+            window.CG_HATO.prepareCreateMode();
+          }
+          navigateToView('hato-nuevo', { keepEditing: true });
+        });
+      });
+
+      outlet.querySelectorAll('[data-goto-cat]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cat = btn.getAttribute('data-goto-cat');
+          if (cat && window.CG_HATO && typeof window.CG_HATO.applyCategoriaFilterAndOpenList === 'function') {
+            window.CG_HATO.applyCategoriaFilterAndOpenList(cat);
+          }
+        });
+      });
     }
   }
 
@@ -1158,12 +1444,47 @@
 
   function renderCurrentView(scrollToTop = true) {
     const outlet = document.getElementById('view-outlet');
+    const heroSlot = document.getElementById('view-hero-slot');
+    const statusStrip = document.getElementById('status-strip');
+    const mainContainer = document.getElementById('app-main');
+    const subnavStrip = document.getElementById('module-subnav');
     if (!outlet) return;
 
     const viewDef = VIEWS[state.currentView] || VIEWS['inicio-alertas'];
-    renderSubnavStrip(viewDef.module);
+    const isInicioDashboard = state.currentView === 'inicio-alertas';
+    const isFichaView = state.currentView === 'hato-ficha';
 
-    if (isHatoView(state.currentView) && window.CG_HATO) {
+    if (heroSlot) {
+      if (isInicioDashboard) {
+        heroSlot.innerHTML = renderInicioWeekHero();
+        heroSlot.hidden = false;
+      } else {
+        heroSlot.innerHTML = '';
+        heroSlot.hidden = true;
+      }
+    }
+
+    if (statusStrip) {
+      statusStrip.classList.toggle('status-strip--continuous', isInicioDashboard);
+    }
+
+    if (mainContainer) {
+      mainContainer.classList.toggle('main-container--ficha', isFichaView);
+    }
+
+    if (subnavStrip) {
+      if (isInicioDashboard || isFichaView) {
+        subnavStrip.innerHTML = '';
+        subnavStrip.hidden = true;
+      } else {
+        subnavStrip.hidden = false;
+        renderSubnavStrip(viewDef.module);
+      }
+    }
+
+    if (isInicioDashboard) {
+      outlet.innerHTML = renderInicioDashboardView();
+    } else if (isHatoView(state.currentView) && window.CG_HATO) {
       window.CG_HATO.renderView(state.currentView, outlet);
     } else if (state.currentView === 'reportes-copias') {
       outlet.innerHTML = renderCopiasView();
@@ -1173,6 +1494,7 @@
       outlet.innerHTML = renderPhasePlaceholderView(state.currentView);
     }
 
+    updateHeaderIdentityDOM();
     updateNavigationActiveStates();
     syncThemeSelectorUI();
     bindDynamicViewEvents();
@@ -1181,7 +1503,9 @@
     document.title = `${viewDef.title} — ${fincaSuffix}`;
 
     if (scrollToTop) {
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      window.scrollTo(0, 0);
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
     }
   }
 
@@ -1244,6 +1568,8 @@
     const openBtn = document.getElementById('btn-open-drawer');
     const closeBtn = document.getElementById('btn-close-drawer');
     const backdrop = document.getElementById('drawer-backdrop');
+    const quickSearchBtn = document.getElementById('btn-quick-search');
+    const heroSlot = document.getElementById('view-hero-slot');
 
     if (openBtn) {
       openBtn.addEventListener('click', openDrawer);
@@ -1253,6 +1579,33 @@
     }
     if (backdrop) {
       backdrop.addEventListener('click', () => closeDrawer(true));
+    }
+
+    if (quickSearchBtn) {
+      quickSearchBtn.addEventListener('click', () => {
+        if (state.currentView !== 'hato-lista') {
+          navigateToView('hato-lista');
+        } else {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+        setTimeout(() => {
+          const searchInput = document.getElementById('input-hato-search');
+          if (searchInput && typeof searchInput.focus === 'function') {
+            searchInput.focus();
+          }
+        }, 40);
+      });
+    }
+
+    if (heroSlot) {
+      heroSlot.addEventListener('click', (event) => {
+        const dayBtn = event.target.closest('[data-week-date]');
+        if (!dayBtn) return;
+        const iso = dayBtn.getAttribute('data-week-date');
+        if (!iso) return;
+        state.selectedAgendaDate = iso;
+        renderCurrentView(false);
+      });
     }
 
     document.addEventListener('keydown', (event) => {

@@ -11,7 +11,7 @@
         pradera: '#175434',
         tierra: '#7A3E1D',
         azul: '#1B4965',
-        oscuro: '#111714'
+        oscuro: '#1C5F3B'
       };
       var saved = 'pradera';
       try {
@@ -130,42 +130,62 @@
     </div>
   </section>
 
-  <!-- Barra superior fija -->
+  <!-- Barra superior fija en bloque sólido del tema -->
   <header class="topbar">
     <div class="topbar__inner">
       <button
         type="button"
         id="btn-open-drawer"
-        class="topbar__menu-btn"
+        class="topbar__icon-btn"
         aria-label="Abrir menú completo de módulos"
         aria-expanded="false"
         aria-controls="nav-drawer"
       >
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-          <line x1="3" y1="6" x2="21" y2="6"/>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <line x1="3" y1="6.5" x2="21" y2="6.5"/>
           <line x1="3" y1="12" x2="21" y2="12"/>
-          <line x1="3" y1="18" x2="21" y2="18"/>
+          <line x1="3" y1="17.5" x2="21" y2="17.5"/>
         </svg>
-        <span>Menú</span>
       </button>
 
       <div class="topbar__brand">
         <span id="topbar-finca-name" class="topbar__app-name">Control Ganadero</span>
-        <span id="topbar-operador-meta" class="topbar__finca-meta">Fase 2 · Hato y datos offline</span>
       </div>
 
       <button
         type="button"
+        id="btn-quick-search"
+        class="topbar__icon-btn"
+        aria-label="Buscar en el hato"
+        title="Buscar en el hato"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7.5"/>
+          <line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Franja discreta de estado: operador actual y conexión offline -->
+  <div id="status-strip" class="status-strip">
+    <div class="status-strip__inner">
+      <span id="topbar-operador-meta" class="status-strip__operator">Operador: Sin configurar</span>
+      <button
+        type="button"
         id="connection-badge"
-        class="conn-badge"
+        class="status-strip__conn"
         aria-live="polite"
         title="Ver estado de conexión y almacenamiento offline"
       >
         <span class="conn-badge__dot" aria-hidden="true"></span>
-        <span id="connection-text">Online</span>
+        <span id="connection-text">Offline listo</span>
       </button>
     </div>
-  </header>
+  </div>
+
+  <!-- Contenedor continuo superior para portada Inicio (tira semanal) -->
+  <div id="view-hero-slot" class="view-hero-slot" hidden></div>
 
   <!-- Fondo oscuro del menú lateral -->
   <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
@@ -207,7 +227,7 @@
         <div id="acc-panel-inicio" class="accordion-panel" role="region" aria-labelledby="acc-btn-inicio">
           <button type="button" id="nav-inicio-alertas" class="drawer-sublink" data-view="inicio-alertas">
             <span>Alertas del día</span>
-            <span class="drawer-sublink__tag">Fase 5</span>
+            <span class="drawer-sublink__tag">Activo</span>
           </button>
           <button type="button" id="nav-inicio-partos" class="drawer-sublink" data-view="inicio-partos">
             <span>Próximos partos</span>
