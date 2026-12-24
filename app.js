@@ -282,6 +282,7 @@
     dbStats: {},
     swReady: false,
     swVersion: '',
+    storagePersisted: null,
     lastMergeSummary: null,
     lastMergeError: '',
     lastExportNotice: '',
@@ -327,6 +328,32 @@
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
     return clean || 'finca';
+  }
+
+  function buildBackupFileName(dateObj = new Date()) {
+    const year = dateObj.getFullYear();
+    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const day = String(dateObj.getDate()).padStart(2, '0');
+    const hours = String(dateObj.getHours()).padStart(2, '0');
+    const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+    return `hatajo-respaldo-${year}-${month}-${day}-${hours}${minutes}.json`;
+  }
+
+  function canShareBackupFiles() {
+    try {
+      if (
+        typeof navigator === 'undefined' ||
+        typeof navigator.share !== 'function' ||
+        typeof navigator.canShare !== 'function' ||
+        typeof File !== 'function'
+      ) {
+        return false;
+      }
+      const probeFile = new File(['{}'], 'hatajo-respaldo.json', { type: 'application/json' });
+      return navigator.canShare({ files: [probeFile] });
+    } catch (_e) {
+      return false;
+    }
   }
 
   function readFileAsText(file) {
@@ -441,7 +468,7 @@
     const drawerFinca = document.getElementById('drawer-finca-title');
     const drawerOperador = document.getElementById('drawer-operador-subtitle');
 
-    const displayFinca = state.fincaNombre.trim() || 'Control Ganadero';
+    const displayFinca = state.fincaNombre.trim() || 'Hatajo';
     const currentViewDef = VIEWS[state.currentView];
     const topTitle = state.currentView === 'inicio-alertas'
       ? displayFinca
@@ -459,6 +486,57 @@
         ? `Operador: ${state.operadorNombre.trim()}`
         : 'Configure su finca en Reportes y Datos';
     }
+  }
+
+  /* ========================================================================
+     Almacenamiento Persistente (StorageManager)
+     ======================================================================== */
+
+  function getStorageStatusLabel() {
+    return state.storagePersisted === true ? 'Almacenamiento protegido' : 'Estándar';
+  }
+
+  function updateStorageStatusDOM() {
+    const label = getStorageStatusLabel();
+    const isProtected = state.storagePersisted === true;
+    document.querySelectorAll('[data-storage-persist-label]').forEach((el) => {
+      el.textContent = label;
+    });
+    document.querySelectorAll('[data-storage-persist-badge]').forEach((el) => {
+      el.textContent = label;
+      el.classList.toggle('phase-badge--active', isProtected);
+    });
+  }
+
+  async function refreshStoragePersistenceStatus() {
+    try {
+      if (navigator.storage && typeof navigator.storage.persisted === 'function') {
+        const persisted = await navigator.storage.persisted();
+        state.storagePersisted = Boolean(persisted);
+        updateStorageStatusDOM();
+      }
+    } catch (_e) { /* noop silencioso */ }
+  }
+
+  async function requestPersistentStorage() {
+    try {
+      if (!navigator.storage) {
+        return;
+      }
+      if (typeof navigator.storage.persisted === 'function') {
+        const alreadyPersisted = await navigator.storage.persisted();
+        if (alreadyPersisted) {
+          state.storagePersisted = true;
+          updateStorageStatusDOM();
+          return;
+        }
+      }
+      if (typeof navigator.storage.persist === 'function') {
+        const granted = await navigator.storage.persist();
+        state.storagePersisted = Boolean(granted);
+        updateStorageStatusDOM();
+      }
+    } catch (_e) { /* noop silencioso */ }
   }
 
   /* ========================================================================
@@ -782,6 +860,46 @@
       })
       .join('');
 
+    const clockSkew = s.clock_skew_warning;
+    const clockSkewHTML = (clockSkew && clockSkew.detected)
+      ? `
+        <div class="warning-box" role="alert" style="margin-top: 12px;">
+          <strong>Aviso: hora del teléfono desajustada</strong>
+          <div style="font-size: 0.86rem; margin-top: 4px; font-weight: 500;">
+            Se detectaron <strong>${clockSkew.future_records_count}</strong> registro(s) con fecha en el futuro
+            (hasta ~${clockSkew.max_ahead_minutes} min adelante de este dispositivo).
+            Alguno de los teléfonos tiene el reloj desajustado; verifique la fecha y hora antes de volver a sincronizar.
+          </div>
+        </div>
+      `
+      : '';
+
+    const dupChapetas = Array.isArray(s.duplicate_chapetas) ? s.duplicate_chapetas : [];
+    const dupChapetasHTML = dupChapetas.length > 0
+      ? `
+        <div class="warning-box" role="alert" style="margin-top: 12px;">
+          <strong>Aviso: se detectaron ${dupChapetas.length} chapeta(s) duplicada(s) en animales activos</strong>
+          <ul class="spec-list" style="margin-top: 8px;">
+            ${dupChapetas.map((group) => {
+              const details = (group.animals || []).map((a) => {
+                const parts = [`#${a.chapeta}`];
+                if (a.nombre) parts.push(a.nombre);
+                if (a.estado) parts.push(a.estado);
+                return parts.join(' · ');
+              }).join(' / ');
+              return `<li class="spec-list__item">
+                <span class="spec-list__key">#${escapeHTML(group.chapeta)} (${group.count})</span>
+                <span class="spec-list__val">${escapeHTML(details)}</span>
+              </li>`;
+            }).join('')}
+          </ul>
+          <div class="btn-row" style="margin-top: 10px;">
+            <button type="button" class="btn btn--secondary btn--sm" data-goto-view="hato-lista">Revisar en Hato</button>
+          </div>
+        </div>
+      `
+      : '';
+
     return `
       <div id="merge-result-banner" class="status-banner status-banner--ok" role="status">
         <div>
@@ -808,11 +926,15 @@
 
         ${storeDetails ? `<ul class="spec-list">${storeDetails}</ul>` : ''}
       </div>
+      ${clockSkewHTML}
+      ${dupChapetasHTML}
     `;
   }
 
   function renderExportImportCard(mode) {
     const isMergeFocused = mode === 'fusionar';
+    const shareSupported = canShareBackupFiles();
+    const storageLabel = getStorageStatusLabel();
     return `
       <article class="field-card ${isMergeFocused ? 'field-card--highlight' : ''}">
         <div class="field-card__header">
@@ -820,7 +942,7 @@
             <h2 class="field-card__title">${isMergeFocused ? 'Sincronización y fusión entre dispositivos' : 'Respaldo liviano y restauración (.json)'}</h2>
             <p class="field-card__subtitle">
               ${isMergeFocused
-                ? 'Valida la estructura completa antes de escribir y conserva siempre el registro con fecha "updated_at" más reciente por "id" (o "clave" en config).'
+                ? 'Valida todo antes de escribir, actualiza por "id" conservando la fecha "updated_at" más reciente (con desempate determinista), une lotes sin repetir, preserva preferencias locales y avisa si aparecen chapetas repetidas.'
                 : 'Exporta todos los almacenes de texto (excluyendo "fotos" para envío rápido por WhatsApp, Bluetooth o cable) o fusiona un respaldo existente.'}
             </p>
           </div>
@@ -837,6 +959,19 @@
             <span>Exportar respaldo (.json)</span>
           </button>
 
+          ${shareSupported ? `
+            <button type="button" id="btn-compartir-respaldo" class="btn btn--secondary">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3"/>
+                <circle cx="6" cy="12" r="3"/>
+                <circle cx="18" cy="19" r="3"/>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+              </svg>
+              <span>Compartir respaldo</span>
+            </button>
+          ` : ''}
+
           <button type="button" id="btn-importar-fusionar" class="btn btn--earth">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -850,9 +985,13 @@
             type="file"
             id="input-archivo-respaldo"
             class="sr-only"
-            accept=".json,application/json"
+            accept=".json,application/json,text/plain,*/*"
           >
         </div>
+
+        <p class="form-hint" style="margin-top: 10px;">
+          Estado del almacenamiento en este teléfono: <strong data-storage-persist-label>${escapeHTML(storageLabel)}</strong>
+        </p>
 
         ${state.lastExportNotice
           ? `<div id="export-result-banner" class="status-banner status-banner--ok" role="status">${escapeHTML(state.lastExportNotice)}</div>`
@@ -864,6 +1003,8 @@
   }
 
   function renderCopiasView() {
+    const storageLabel = getStorageStatusLabel();
+    const isProtected = state.storagePersisted === true;
     return `
       <header class="view-header">
         <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
@@ -881,6 +1022,7 @@
             <h2 class="field-card__title">Estado de ControlGanaderoDB (v${DB.DB_VERSION})</h2>
             <p class="field-card__subtitle">Los 8 object stores fijos e índices ya están creados para soportar todas las fases sin migraciones destructivas.</p>
           </div>
+          <span data-storage-persist-badge class="phase-badge${isProtected ? ' phase-badge--active' : ''}">${escapeHTML(storageLabel)}</span>
         </div>
         ${renderStoreStatsGrid()}
       </article>
@@ -892,7 +1034,7 @@
       <header class="view-header">
         <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
         <h1 class="view-header__title">Fusionar 2º teléfono</h1>
-        <p class="view-header__desc">Una el trabajo de campo de dos teléfonos sin internet ni servidor central, sin duplicar animales ni eventos.</p>
+        <p class="view-header__desc">Una el trabajo de campo de dos teléfonos sin internet ni servidor central: los registros existentes se actualizan por ID y se avisa si aparecen chapetas repetidas.</p>
       </header>
 
       ${renderExportImportCard('fusionar')}
@@ -902,7 +1044,7 @@
         <ul class="spec-list">
           <li class="spec-list__item">
             <span class="spec-list__key">1. Teléfono A</span>
-            <span class="spec-list__val">Toque "Exportar respaldo (.json)" y envíe el archivo por Bluetooth, Quick Share, cable USB o WhatsApp cuando tenga señal.</span>
+            <span class="spec-list__val">Toque "Exportar respaldo (.json)" o "Compartir respaldo" y envíe el archivo por WhatsApp, Bluetooth, Quick Share o cable USB.</span>
           </li>
           <li class="spec-list__item">
             <span class="spec-list__key">2. Teléfono B</span>
@@ -910,7 +1052,7 @@
           </li>
           <li class="spec-list__item">
             <span class="spec-list__key">3. Regla LWW</span>
-            <span class="spec-list__val">Por cada "id" (o "clave" en config), gana siempre el registro con "updated_at" más reciente. Nada se duplica.</span>
+            <span class="spec-list__val">Por cada "id" (o "clave" en config), se actualiza con la fecha "updated_at" más reciente (con desempate determinista si empatan). Los lotes se unen sin repetir, las preferencias locales de este teléfono se conservan y el sistema avisa si aparecen chapetas repetidas.</span>
           </li>
         </ul>
       </article>
@@ -1163,35 +1305,84 @@
     }
   }
 
+  async function createBackupExportData() {
+    const backupPayload = await DB.exportBackupData();
+    const jsonText = JSON.stringify(backupPayload, null, 2);
+    const fileName = buildBackupFileName(new Date());
+    return { backupPayload, jsonText, fileName };
+  }
+
   async function handleExportBackup() {
     const exportBtn = document.getElementById('btn-exportar-respaldo');
     try {
       if (exportBtn) exportBtn.disabled = true;
 
-      const backupPayload = await DB.exportBackupData();
-      const jsonText = JSON.stringify(backupPayload, null, 2);
+      const { backupPayload, jsonText, fileName } = await createBackupExportData();
       const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-
-      const datePart = backupPayload.exported_at.slice(0, 10);
-      const fincaSlug = slugifyFileName(state.fincaNombre || 'control-ganadero');
-      const fileName = `respaldo-ganadero-${fincaSlug}-${datePart}.json`;
 
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
       anchor.download = fileName;
       document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      try {
+        anchor.click();
+      } finally {
+        if (anchor.parentNode) {
+          anchor.parentNode.removeChild(anchor);
+        }
+        // Mantener vivo el ObjectURL al menos 15 s para descargas en navegadores móviles
+        setTimeout(() => {
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch (_e) { /* noop */ }
+        }, 15000);
+      }
 
       state.lastExportNotice = `Respaldo "${fileName}" generado (${backupPayload.meta.total_records} registros en 7 almacenes de texto; almacén "fotos" excluido).`;
       renderCurrentView(false);
       showToast('Archivo de respaldo (.json) descargado.');
     } catch (err) {
+      state.lastExportNotice = '';
       reportError(err, 'Error exportando respaldo JSON');
+      showToast('No se pudo exportar el respaldo.');
     } finally {
       if (exportBtn) exportBtn.disabled = false;
+    }
+  }
+
+  async function handleShareBackup() {
+    const shareBtn = document.getElementById('btn-compartir-respaldo');
+    try {
+      if (shareBtn) shareBtn.disabled = true;
+
+      const { backupPayload, jsonText, fileName } = await createBackupExportData();
+      if (typeof File !== 'function' || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+        throw new Error('Este navegador no soporta compartir archivos directamente.');
+      }
+
+      const file = new File([jsonText], fileName, { type: 'application/json' });
+      if (typeof navigator.canShare !== 'function' || !navigator.canShare({ files: [file] })) {
+        throw new Error('Este dispositivo no permite compartir archivos .json desde el navegador.');
+      }
+
+      await navigator.share({
+        files: [file],
+        title: 'Respaldo Hatajo'
+      });
+
+      state.lastExportNotice = `Respaldo "${fileName}" compartido (${backupPayload.meta.total_records} registros en 7 almacenes de texto; almacén "fotos" excluido).`;
+      renderCurrentView(false);
+      showToast('Respaldo (.json) listo para compartir.');
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return;
+      }
+      state.lastExportNotice = '';
+      reportError(err, 'Error compartiendo respaldo JSON');
+      showToast('No se pudo compartir el respaldo.');
+    } finally {
+      if (shareBtn) shareBtn.disabled = false;
     }
   }
 
@@ -1265,6 +1456,11 @@
     const exportBtn = document.getElementById('btn-exportar-respaldo');
     if (exportBtn) {
       exportBtn.addEventListener('click', handleExportBackup);
+    }
+
+    const shareBtn = document.getElementById('btn-compartir-respaldo');
+    if (shareBtn) {
+      shareBtn.addEventListener('click', handleShareBackup);
     }
 
     const importBtn = document.getElementById('btn-importar-fusionar');
@@ -1387,8 +1583,10 @@
       window.CG_HATO.renderView(state.currentView, outlet);
     } else if (state.currentView === 'reportes-copias') {
       outlet.innerHTML = renderCopiasView();
+      refreshStoragePersistenceStatus();
     } else if (state.currentView === 'reportes-fusionar') {
       outlet.innerHTML = renderFusionarView();
+      refreshStoragePersistenceStatus();
     } else {
       outlet.innerHTML = renderPhasePlaceholderView(state.currentView);
     }
@@ -1398,7 +1596,7 @@
     syncThemeSelectorUI();
     bindDynamicViewEvents();
 
-    const fincaSuffix = state.fincaNombre.trim() || 'Control Ganadero';
+    const fincaSuffix = state.fincaNombre.trim() || 'Hatajo';
     document.title = `${viewDef.title} — ${fincaSuffix}`;
 
     if (scrollToTop) {
@@ -1608,6 +1806,7 @@
       bindShellEvents();
       updateConnectionIndicator();
       registerServiceWorker();
+      requestPersistentStorage();
 
       if (window.CG_HATO && typeof window.CG_HATO.init === 'function') {
         window.CG_HATO.init({

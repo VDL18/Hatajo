@@ -1,6 +1,6 @@
 {
-  "name": "Control Ganadero — Hato y Reproducción",
-  "short_name": "ControlGanadero",
+  "name": "Hatajo — Control Ganadero",
+  "short_name": "Hatajo",
   "description": "Sistema offline-first de control ganadero, inventario de hato, reproducción (IA/IATF) y sanidad para trabajo en campo sin internet.",
   "lang": "es-CO",
   "dir": "ltr",

@@ -61,6 +61,10 @@
   const TEXT_BACKUP_STORES = Object.freeze(
     ALL_STORES.filter((name) => name !== 'fotos')
   );
+  // Claves de config propias de cada teléfono que no se sobrescriben al fusionar si ya existen localmente
+  const LOCAL_ONLY_CONFIG_KEYS = Object.freeze(['operador_nombre', 'ultimo_hierro']);
+  // Tolerancia de reloj adelantado al importar respaldos (10 minutos)
+  const FUTURE_CLOCK_TOLERANCE_MS = 10 * 60 * 1000;
 
   let dbInstance = null;
   let openPromise = null;
@@ -111,6 +115,95 @@
       throw new Error(`Almacén IndexedDB desconocido: "${storeName}".`);
     }
     return STORE_DEFINITIONS[storeName];
+  }
+
+  /**
+   * Serialización JSON determinista con claves ordenadas recursivamente
+   * para desempate lexicográfico estable entre dispositivos.
+   */
+  function canonicalStringify(value) {
+    if (value === null || typeof value !== 'object') {
+      return JSON.stringify(value);
+    }
+    if (Array.isArray(value)) {
+      const items = value.map((item) => (typeof item === 'undefined' ? 'null' : canonicalStringify(item)));
+      return `[${items.join(',')}]`;
+    }
+    const keys = Object.keys(value)
+      .filter((k) => typeof value[k] !== 'undefined')
+      .sort();
+    const pairs = keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k])}`);
+    return `{${pairs.join(',')}}`;
+  }
+
+  /**
+   * Une dos arreglos de lotes sin duplicados comparando trim().toLowerCase(),
+   * conservando el formato original recortado del primer encuentro.
+   */
+  function mergeLotesArrays(localList, incomingList) {
+    const seen = new Set();
+    const merged = [];
+
+    const appendList = (list) => {
+      let added = false;
+      if (!Array.isArray(list)) return added;
+      list.forEach((raw) => {
+        if (typeof raw !== 'string') return;
+        const clean = raw.trim();
+        if (!clean) return;
+        const norm = clean.toLowerCase();
+        if (seen.has(norm)) return;
+        seen.add(norm);
+        merged.push(clean);
+        added = true;
+      });
+      return added;
+    };
+
+    appendList(localList);
+    const addedAny = appendList(incomingList);
+    return { merged, addedAny };
+  }
+
+  /**
+   * Detecta chapetas repetidas entre animales activos (ignorando vacías).
+   */
+  function findDuplicateChapetas(animals) {
+    const groups = new Map();
+    if (!Array.isArray(animals)) return [];
+
+    animals.forEach((animal) => {
+      if (!animal || animal.deleted === true) return;
+      const rawChapeta = typeof animal.chapeta === 'string' ? animal.chapeta.trim() : String(animal.chapeta || '').trim();
+      if (!rawChapeta) return;
+      const norm = rawChapeta.toLowerCase();
+      if (!groups.has(norm)) {
+        groups.set(norm, []);
+      }
+      groups.get(norm).push(animal);
+    });
+
+    const duplicates = [];
+    groups.forEach((items, normalized) => {
+      if (items.length <= 1) return;
+      const firstChapeta = typeof items[0].chapeta === 'string'
+        ? items[0].chapeta.trim()
+        : String(items[0].chapeta || '').trim();
+      duplicates.push({
+        normalized,
+        chapeta: firstChapeta,
+        count: items.length,
+        animals: items.map((a) => ({
+          id: a.id,
+          chapeta: typeof a.chapeta === 'string' ? a.chapeta.trim() : String(a.chapeta || '').trim(),
+          nombre: a.nombre ? String(a.nombre).trim() : '',
+          estado: a.estado ? String(a.estado).trim() : ''
+        }))
+      });
+    });
+
+    duplicates.sort((a, b) => a.chapeta.localeCompare(b.chapeta, 'es-CO', { numeric: true, sensitivity: 'base' }));
+    return duplicates;
   }
 
   /**
@@ -449,21 +542,48 @@
 
       ALL_STORES.forEach((storeName) => {
         const def = STORE_DEFINITIONS[storeName];
-        const req = tx.objectStore(storeName).getAll();
-        req.onsuccess = () => {
-          const items = Array.isArray(req.result) ? req.result : [];
-          if (def.operational) {
-            const active = items.filter((r) => r && r.deleted !== true).length;
-            const deleted = items.length - active;
-            stats[storeName] = { active, deleted, total: items.length };
-          } else {
-            stats[storeName] = { active: items.length, deleted: 0, total: items.length };
+        const store = tx.objectStore(storeName);
+
+        if (storeName === 'fotos' || !def.operational) {
+          const countReq = store.count();
+          countReq.onsuccess = () => {
+            const total = Number(countReq.result) || 0;
+            stats[storeName] = { active: total, deleted: 0, total };
+          };
+          return;
+        }
+
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+          const total = Number(countReq.result) || 0;
+          if (total === 0) {
+            stats[storeName] = { active: 0, deleted: 0, total: 0 };
+            return;
           }
+
+          let active = 0;
+          let deleted = 0;
+          const cursorReq = store.openCursor();
+          cursorReq.onsuccess = (event) => {
+            const cursor = event.target.result;
+            if (!cursor) {
+              stats[storeName] = { active, deleted, total: active + deleted };
+              return;
+            }
+            const record = cursor.value;
+            if (record && record.deleted === true) {
+              deleted += 1;
+            } else {
+              active += 1;
+            }
+            cursor.continue();
+          };
         };
       });
 
       tx.oncomplete = () => resolve(stats);
       tx.onerror = () => reject(new Error('No se pudieron obtener las estadísticas de la base de datos.'));
+      tx.onabort = () => reject(new Error(`Consulta de estadísticas abortada: ${tx.error ? tx.error.message : 'abortada'}`));
     });
   }
 
@@ -634,20 +754,30 @@
 
   /**
    * Valida y fusiona atómicamente un respaldo JSON contra IndexedDB.
-   * Regla determinista de conflicto por "id" (o "clave" en config):
+   * Reglas deterministas de conflicto por "id" (o "clave" en config):
+   * - Claves locales en config (operador_nombre, ultimo_hierro): se conservan si ya existen localmente
+   * - config.lotes: unión sin duplicados (comparando trim().toLowerCase())
    * - Si no existe localmente => AGREGADO
    * - Si incoming.updated_at > local.updated_at => ACTUALIZADO
-   * - Si incoming.updated_at <= local.updated_at => OMITIDO (más antiguo o igual)
+   * - Si incoming.updated_at === local.updated_at => desempate determinista por JSON canónico
+   * - Si incoming.updated_at < local.updated_at => OMITIDO
+   * Detecta también fechas en el futuro (> 10 min) y chapetas duplicadas activas post-fusión.
    */
   async function importAndMergeBackup(rawPayload) {
     // Paso 1: Validación 100% previa antes de abrir transacción de escritura
     const validated = validateBackupPayload(rawPayload);
     const db = await openDB();
+    const nowMs = Date.now();
+    const nowISO = new Date(nowMs).toISOString();
+    const futureThresholdMs = nowMs + FUTURE_CLOCK_TOLERANCE_MS;
 
-    return new Promise((resolve, reject) => {
+    const summary = await new Promise((resolve, reject) => {
       const tx = db.transaction(TEXT_BACKUP_STORES, 'readwrite');
+      let futureClockCount = 0;
+      let maxFutureDiffMs = 0;
+      let maxFutureTimestamp = '';
 
-      const summary = {
+      const mergeSummary = {
         schema_version: validated.schema_version,
         source_exported_at: validated.exported_at,
         source_finca: validated.meta && validated.meta.finca_nombre ? String(validated.meta.finca_nombre) : '',
@@ -663,7 +793,7 @@
         const def = STORE_DEFINITIONS[storeName];
         const keyField = def.keyPath;
 
-        summary.by_store[storeName] = {
+        mergeSummary.by_store[storeName] = {
           evaluated: incomingRows.length,
           added: 0,
           updated: 0,
@@ -690,44 +820,129 @@
           const newlyAddedInBatch = new Set();
 
           incomingRows.forEach((incoming) => {
-            summary.evaluated += 1;
+            mergeSummary.evaluated += 1;
             const key = incoming[keyField];
             const current = localMap.get(key);
+            const incomingTime = Date.parse(incoming.updated_at);
+
+            if (incomingTime > futureThresholdMs) {
+              futureClockCount += 1;
+              const diffMs = incomingTime - nowMs;
+              if (diffMs > maxFutureDiffMs) {
+                maxFutureDiffMs = diffMs;
+                maxFutureTimestamp = incoming.updated_at;
+              }
+            }
+
+            // Claves locales propias de cada dispositivo: no sobrescribir si ya existen localmente
+            if (storeName === 'config' && LOCAL_ONLY_CONFIG_KEYS.includes(key)) {
+              if (!current) {
+                store.put(incoming);
+                localMap.set(key, incoming);
+                newlyAddedInBatch.add(key);
+                mergeSummary.added += 1;
+                mergeSummary.by_store[storeName].added += 1;
+              } else {
+                mergeSummary.skipped += 1;
+                mergeSummary.by_store[storeName].skipped += 1;
+              }
+              return;
+            }
+
+            // Unión sin duplicados para el arreglo config.lotes
+            if (storeName === 'config' && key === 'lotes' && Array.isArray(incoming.valor)) {
+              if (!current) {
+                const { merged } = mergeLotesArrays([], incoming.valor);
+                const newRecord = Object.assign({}, incoming, {
+                  clave: 'lotes',
+                  valor: merged
+                });
+                store.put(newRecord);
+                localMap.set(key, newRecord);
+                newlyAddedInBatch.add(key);
+                mergeSummary.added += 1;
+                mergeSummary.by_store[storeName].added += 1;
+                return;
+              }
+
+              if (Array.isArray(current.valor)) {
+                const { merged, addedAny } = mergeLotesArrays(current.valor, incoming.valor);
+                if (addedAny) {
+                  const mergedRecord = Object.assign({}, current, {
+                    clave: 'lotes',
+                    valor: merged,
+                    created_at: isValidISODate(current.created_at)
+                      ? current.created_at
+                      : (isValidISODate(incoming.created_at) ? incoming.created_at : nowISO),
+                    updated_at: nowISO
+                  });
+                  store.put(mergedRecord);
+                  localMap.set(key, mergedRecord);
+                  if (newlyAddedInBatch.has(key)) {
+                    mergeSummary.skipped += 1;
+                    mergeSummary.by_store[storeName].skipped += 1;
+                  } else {
+                    mergeSummary.updated += 1;
+                    mergeSummary.by_store[storeName].updated += 1;
+                  }
+                } else {
+                  mergeSummary.skipped += 1;
+                  mergeSummary.by_store[storeName].skipped += 1;
+                }
+                return;
+              }
+            }
 
             if (!current) {
               store.put(incoming);
               localMap.set(key, incoming);
               newlyAddedInBatch.add(key);
-              summary.added += 1;
-              summary.by_store[storeName].added += 1;
+              mergeSummary.added += 1;
+              mergeSummary.by_store[storeName].added += 1;
               return;
             }
 
-            const incomingTime = Date.parse(incoming.updated_at);
             const currentTime = Date.parse(current.updated_at);
+            let shouldReplace = false;
 
             if (incomingTime > currentTime) {
+              shouldReplace = true;
+            } else if (incomingTime === currentTime) {
+              const canonIncoming = canonicalStringify(incoming);
+              const canonCurrent = canonicalStringify(current);
+              if (canonIncoming !== canonCurrent && canonIncoming > canonCurrent) {
+                shouldReplace = true;
+              }
+            }
+
+            if (shouldReplace) {
               store.put(incoming);
               localMap.set(key, incoming);
               if (newlyAddedInBatch.has(key)) {
                 // El registro ya se había contado como agregado en este mismo lote;
                 // actualizamos el valor final pero contamos el duplicado previo como omitido
-                summary.skipped += 1;
-                summary.by_store[storeName].skipped += 1;
+                mergeSummary.skipped += 1;
+                mergeSummary.by_store[storeName].skipped += 1;
               } else {
-                summary.updated += 1;
-                summary.by_store[storeName].updated += 1;
+                mergeSummary.updated += 1;
+                mergeSummary.by_store[storeName].updated += 1;
               }
             } else {
-              summary.skipped += 1;
-              summary.by_store[storeName].skipped += 1;
+              mergeSummary.skipped += 1;
+              mergeSummary.by_store[storeName].skipped += 1;
             }
           });
         };
       });
 
       tx.oncomplete = () => {
-        resolve(summary);
+        mergeSummary.clock_skew_warning = {
+          detected: futureClockCount > 0,
+          future_records_count: futureClockCount,
+          max_ahead_minutes: futureClockCount > 0 ? Math.max(1, Math.round(maxFutureDiffMs / 60000)) : 0,
+          max_timestamp: maxFutureTimestamp
+        };
+        resolve(mergeSummary);
       };
 
       tx.onerror = () => {
@@ -738,6 +953,11 @@
         reject(new Error(`La fusión fue revertida automáticamente para proteger sus datos: ${tx.error ? tx.error.message : 'abortada'}`));
       };
     });
+
+    // Verificar chapetas duplicadas entre todos los animales activos (!deleted) tras completar la fusión
+    const activeAnimals = await getAll('animales');
+    summary.duplicate_chapetas = findDuplicateChapetas(activeAnimals);
+    return summary;
   }
 
   /**
