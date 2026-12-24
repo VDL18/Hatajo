@@ -72,7 +72,11 @@
       .replace(/'/g, '&#39;'),
     formatDateTimeLocal: (iso) => String(iso || ''),
     refreshStats: async () => {},
-    rerenderCurrentView: () => {}
+    rerenderCurrentView: () => {},
+    pushOverlay: () => null,
+    notifyOverlayClosed: () => false,
+    openConfirmModal: () => {},
+    navigateBackOrTo: (viewId, _params, opts) => host.navigateToView(viewId, opts)
   };
 
   const state = {
@@ -111,6 +115,8 @@
     editingAnimalId: null,
     isSavingAnimal: false,
     formDraft: null,
+    formInitialSnapshot: '',
+    initialPhotoSlotIds: { 1: null, 2: null, 3: null },
     pendingPhotoSlots: { 1: null, 2: null, 3: null },
     slotCompressing: { 1: false, 2: false, 3: false },
     duplicateConfirmedChapeta: '',
@@ -772,6 +778,56 @@
     };
   }
 
+  function buildFormDraftSnapshot(draft) {
+    if (!draft || typeof draft !== 'object') return '';
+    return JSON.stringify({
+      chapeta: String(draft.chapeta || ''),
+      nombre: String(draft.nombre || ''),
+      sexo: String(draft.sexo || ''),
+      categoria: String(draft.categoria || ''),
+      razaPreset: String(draft.razaPreset || ''),
+      razaCustom: String(draft.razaCustom || ''),
+      fecha_nacimiento: String(draft.fecha_nacimiento || ''),
+      hierro: String(draft.hierro || ''),
+      lote: String(draft.lote || ''),
+      madre_id: String(draft.madre_id || ''),
+      madre: String(draft.madre || ''),
+      padre_id: String(draft.padre_id || ''),
+      padre: String(draft.padre || ''),
+      observaciones: String(draft.observaciones || '')
+    });
+  }
+
+  function hasPendingPhotoChanges() {
+    for (let n = 1; n <= 3; n += 1) {
+      if (state.slotCompressing[n]) return true;
+      const slot = state.pendingPhotoSlots[n];
+      if (!slot && state.initialPhotoSlotIds[n]) return true;
+      if (slot && (slot.status === 'new' || slot.status === 'removed')) return true;
+    }
+    return false;
+  }
+
+  function isFormDirty() {
+    if (!state.formDraft) return false;
+    if (document.getElementById('form-animal')) {
+      syncDraftFromFormDOM();
+    }
+    if (hasPendingPhotoChanges()) return true;
+    return buildFormDraftSnapshot(state.formDraft) !== state.formInitialSnapshot;
+  }
+
+  function discardFormChanges() {
+    resetPendingPhotoSlots();
+    state.editingAnimalId = null;
+    state.formDraft = null;
+    state.formInitialSnapshot = '';
+    state.initialPhotoSlotIds = { 1: null, 2: null, 3: null };
+    state.duplicateConfirmedChapeta = '';
+    state.duplicateWarningAnimal = null;
+    state.formError = '';
+  }
+
   function prepareCreateMode() {
     state.editingAnimalId = null;
     state.formDraft = createEmptyDraft();
@@ -779,6 +835,8 @@
     state.duplicateWarningAnimal = null;
     state.formError = '';
     resetPendingPhotoSlots();
+    state.initialPhotoSlotIds = { 1: null, 2: null, 3: null };
+    state.formInitialSnapshot = buildFormDraftSnapshot(state.formDraft);
   }
 
   async function prepareEditMode(animalId) {
@@ -850,6 +908,12 @@
     } catch (err) {
       host.reportError(err, 'No se pudieron cargar las fotos del animal');
     }
+    state.initialPhotoSlotIds = {
+      1: state.pendingPhotoSlots[1] ? state.pendingPhotoSlots[1].existingId : null,
+      2: state.pendingPhotoSlots[2] ? state.pendingPhotoSlots[2].existingId : null,
+      3: state.pendingPhotoSlots[3] ? state.pendingPhotoSlots[3].existingId : null
+    };
+    state.formInitialSnapshot = buildFormDraftSnapshot(state.formDraft);
     return true;
   }
 
@@ -872,6 +936,18 @@
 
   function getSelectedAnimalId() {
     return state.selectedAnimalId;
+  }
+
+  function getFichaReturnView() {
+    return state.fichaReturnView || 'hato-lista';
+  }
+
+  function getEditingAnimalId() {
+    return state.editingAnimalId;
+  }
+
+  function hasFormDraft() {
+    return Boolean(state.formDraft);
   }
 
   async function loadFichaPhotos(animalId) {
@@ -911,7 +987,7 @@
     state.searchQuery = '';
     state.showInactive = false;
     state.visibleLimit = LIST_PAGE_SIZE;
-    host.navigateToView('hato-lista');
+    host.navigateToView('hato-lista', { forceRender: true });
   }
 
   function applyCategoriaFilterAndOpenList(categoria) {
@@ -924,7 +1000,7 @@
     state.searchQuery = '';
     state.showInactive = false;
     state.visibleLimit = LIST_PAGE_SIZE;
-    host.navigateToView('hato-lista');
+    host.navigateToView('hato-lista', { forceRender: true });
   }
 
   function getHerdSummary() {
@@ -1017,7 +1093,7 @@
 
     const closeBtn = el.querySelector('#btn-lightbox-close');
     if (closeBtn) {
-      closeBtn.addEventListener('click', closeLightbox);
+      closeBtn.addEventListener('click', () => closeLightbox());
       closeBtn.focus();
     }
     const backdrop = el.querySelector('[data-lightbox-backdrop]');
@@ -1046,15 +1122,20 @@
     const el = document.getElementById('photo-lightbox');
     if (!el || !Array.isArray(photos) || photos.length === 0) return;
 
+    const wasOpen = isLightboxOpen();
     lastTriggerButtonForLightbox = triggerEl || null;
     state.lightboxPhotos = photos;
     state.lightboxIndex = Math.max(0, Math.min(index, photos.length - 1));
     el.hidden = false;
     document.body.classList.add('lightbox-open');
     renderLightboxContent();
+
+    if (!wasOpen && typeof host.pushOverlay === 'function') {
+      host.pushOverlay('lightbox', () => closeLightbox({ fromPopState: true }));
+    }
   }
 
-  function closeLightbox() {
+  function closeLightbox(options = {}) {
     const el = document.getElementById('photo-lightbox');
     if (!el || el.hidden) return;
     el.hidden = true;
@@ -1066,6 +1147,10 @@
       try { lastTriggerButtonForLightbox.focus(); } catch (_e) { /* noop */ }
     }
     lastTriggerButtonForLightbox = null;
+
+    if (!(options && options.fromPopState) && typeof host.notifyOverlayClosed === 'function') {
+      host.notifyOverlayClosed('lightbox', { syncHistory: !(options && options.syncHistory === false) });
+    }
   }
 
   /* ========================================================================
@@ -2752,6 +2837,14 @@
     }
   }
 
+  function hasOptionValue(selectEl, value) {
+    if (!selectEl || !value) return false;
+    for (let i = 0; i < selectEl.options.length; i += 1) {
+      if (selectEl.options[i].value === value) return true;
+    }
+    return false;
+  }
+
   function syncDraftFromFormDOM() {
     if (!state.formDraft) return;
     const chap = document.getElementById('input-animal-chapeta');
@@ -2774,9 +2867,13 @@
     if (nac) state.formDraft.fecha_nacimiento = nac.value;
     if (hie) state.formDraft.hierro = hie.value;
     if (lot) state.formDraft.lote = lot.value;
-    if (madreSel) state.formDraft.madre_id = madreSel.value;
+    if (madreSel && (madreSel.value || !state.formDraft.madre_id || hasOptionValue(madreSel, state.formDraft.madre_id))) {
+      state.formDraft.madre_id = madreSel.value;
+    }
     if (madreLibre) state.formDraft.madre = madreLibre.value;
-    if (padreSel) state.formDraft.padre_id = padreSel.value;
+    if (padreSel && (padreSel.value || !state.formDraft.padre_id || hasOptionValue(padreSel, state.formDraft.padre_id))) {
+      state.formDraft.padre_id = padreSel.value;
+    }
     if (padreLibre) state.formDraft.padre = padreLibre.value;
     if (obs) state.formDraft.observaciones = obs.value;
   }
@@ -2996,19 +3093,22 @@
         } catch (_cfgErr) { /* noop: no revertir animal ya guardado */ }
       }
 
-      resetPendingPhotoSlots();
-      state.editingAnimalId = null;
-      state.formDraft = null;
-      state.duplicateConfirmedChapeta = '';
-      state.duplicateWarningAnimal = null;
-      state.formError = '';
+      discardFormChanges();
 
       upsertAnimalInMemory(savedAnimal);
       setSelectedAnimalId(savedAnimal.id, state.fichaReturnView || 'hato-lista');
       await refreshAnimalPhotosInMemory(savedAnimal.id);
       await host.refreshStats();
 
-      host.navigateToView('hato-ficha');
+      if (wasEditing) {
+        host.navigateBackOrTo(
+          'hato-ficha',
+          { animalId: savedAnimal.id, returnView: state.fichaReturnView || 'hato-lista' },
+          { replace: true }
+        );
+      } else {
+        host.navigateToView('hato-ficha', { replace: true });
+      }
       host.showToast(wasEditing ? `Ficha #${savedAnimal.chapeta} actualizada.` : `Animal #${savedAnimal.chapeta} guardado.`);
     } catch (err) {
       const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 'QUOTA_EXCEEDED' || /quota/i.test(err.message || ''));
@@ -3152,6 +3252,8 @@
     const form = outlet.querySelector('#form-animal');
     if (form) {
       form.addEventListener('submit', handleSaveAnimalForm);
+      form.addEventListener('input', syncDraftFromFormDOM);
+      form.addEventListener('change', syncDraftFromFormDOM);
     }
 
     const chapInput = outlet.querySelector('#input-animal-chapeta');
@@ -3312,15 +3414,32 @@
       }
 
       if (e.target.closest('[data-action="cancel-edit"]')) {
-        const returnId = state.editingAnimalId;
-        resetPendingPhotoSlots();
-        state.editingAnimalId = null;
-        state.formDraft = null;
-        if (returnId) {
-          setSelectedAnimalId(returnId, state.fichaReturnView);
-          host.navigateToView('hato-ficha');
+        const doCancel = (meta) => {
+          const returnId = state.editingAnimalId;
+          const returnView = state.fichaReturnView || 'hato-lista';
+          const navOpts = {
+            replace: true,
+            hadPushedModalHistory: Boolean(meta && meta.hadPushedModalHistory)
+          };
+          discardFormChanges();
+          if (returnId) {
+            setSelectedAnimalId(returnId, returnView);
+            host.navigateBackOrTo('hato-ficha', { animalId: returnId, returnView }, navOpts);
+          } else {
+            host.navigateBackOrTo('hato-lista', {}, navOpts);
+          }
+        };
+
+        if (isFormDirty() && typeof host.openConfirmModal === 'function') {
+          host.openConfirmModal({
+            pushHistory: true,
+            message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
+            stayLabel: 'Seguir editando',
+            leaveLabel: 'Salir sin guardar',
+            onLeave: doCancel
+          });
         } else {
-          host.navigateToView('hato-lista');
+          doCancel();
         }
       }
     }, (e) => {
@@ -3368,7 +3487,7 @@
 
     setOutletHandlers(outlet, async (e) => {
       if (e.target.closest('[data-action="back-from-ficha"]')) {
-        host.navigateToView(state.fichaReturnView || 'hato-lista');
+        host.navigateBackOrTo(state.fichaReturnView || 'hato-lista', {}, { preferHistoryBack: true });
         return;
       }
 
@@ -3942,6 +4061,11 @@
     prepareEditMode,
     setSelectedAnimalId,
     getSelectedAnimalId,
+    getFichaReturnView,
+    getEditingAnimalId,
+    hasFormDraft,
+    isFormDirty,
+    discardFormChanges,
     getHerdSummary,
     applyCategoriaFilterAndOpenList,
     renderView,
