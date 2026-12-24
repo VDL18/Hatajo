@@ -60,7 +60,7 @@
       shortTitle: 'Alertas del día',
       phase: 5,
       stores: ['animales', 'reproduccion', 'manejo_sanidad'],
-      summary: 'Tablero consolidado de prioridades diarias en manga y corral a partir de eventos reproductivos y sanitarios.'
+      summary: 'Pendientes del día en manga y corral: partos cercanos, protocolos y tratamientos activos.'
     },
     'inicio-partos': {
       module: 'inicio',
@@ -68,7 +68,7 @@
       shortTitle: 'Próximos partos',
       phase: 3,
       stores: ['reproduccion', 'animales'],
-      summary: 'Proyección automática de fechas probables de parto según diagnósticos de preñez e inseminaciones confirmadas.'
+      summary: 'Fechas estimadas de parto según servicios y preñeces confirmadas.'
     },
     'inicio-iatf': {
       module: 'inicio',
@@ -76,7 +76,7 @@
       shortTitle: 'Tareas IATF',
       phase: 3,
       stores: ['reproduccion'],
-      summary: 'Cronograma diario de implantes, retiro de dispositivos, hormonas e inseminación a tiempo fijo.'
+      summary: 'Agenda diaria de implantes, retiros, hormonas e inseminación a tiempo fijo.'
     },
     'inicio-retiros': {
       module: 'inicio',
@@ -84,7 +84,7 @@
       shortTitle: 'Retiros sanitarios',
       phase: 4,
       stores: ['manejo_sanidad'],
-      summary: 'Control activo de días de retiro en leche y carne por tratamientos veterinarios vigentes.'
+      summary: 'Días de retiro vigentes en leche y carne tras tratamientos aplicados.'
     },
 
     // 2. Hato (Inventario)
@@ -136,7 +136,7 @@
       shortTitle: 'Celos (AM/PM)',
       phase: 3,
       stores: ['reproduccion', 'termo_semen'],
-      summary: 'Detección de celo matutino o vespertino y ventana óptima de servicio bajo regla AM/PM.'
+      summary: 'Registro de celos de mañana o tarde con hora sugerida de servicio (regla AM/PM).'
     },
     'repro-iatf': {
       module: 'repro',
@@ -144,7 +144,7 @@
       shortTitle: 'Protocolos IATF',
       phase: 3,
       stores: ['reproduccion', 'termo_semen'],
-      summary: 'Programación por lotes de sincronización hormonal e inseminación artificial a tiempo fijo.'
+      summary: 'Programación por lote de sincronización e inseminación a tiempo fijo.'
     },
     'repro-termo': {
       module: 'repro',
@@ -152,7 +152,7 @@
       shortTitle: 'Termo y pajillas',
       phase: 3,
       stores: ['termo_semen'],
-      summary: 'Inventario por canastilla, toro, raza y descuento automático de dosis utilizadas en campo.'
+      summary: 'Existencias por canastilla, toro y raza, con descuento por dosis usada.'
     },
     'repro-palpaciones': {
       module: 'repro',
@@ -160,7 +160,7 @@
       shortTitle: 'Palpaciones y toro',
       phase: 3,
       stores: ['reproduccion', 'animales'],
-      summary: 'Diagnóstico reproductivo, confirmación de preñez, días abiertos y asignación de toro de repaso.'
+      summary: 'Chequeo de preñez, días abiertos y vacas asignadas a repaso con toro.'
     },
 
     // 4. Manejo y Sanidad
@@ -170,7 +170,7 @@
       shortTitle: 'Pesajes y GDP',
       phase: 4,
       stores: ['pesajes', 'animales'],
-      summary: 'Captura rápida en báscula y cálculo automático de ganancia diaria de peso (GDP).'
+      summary: 'Peso en báscula y ganancia diaria de peso (GDP) por animal o lote.'
     },
     'manejo-lotes': {
       module: 'manejo',
@@ -178,7 +178,7 @@
       shortTitle: 'Eventos por lote',
       phase: 4,
       stores: ['manejo_sanidad', 'animales'],
-      summary: 'Aplicación masiva de vermífugos, vitaminas, baños o vacunaciones a un lote completo.'
+      summary: 'Registro rápido de purgas, baños, vitaminas o vacunas a todo un lote.'
     },
     'manejo-calendario': {
       module: 'manejo',
@@ -186,7 +186,7 @@
       shortTitle: 'Calendario sanitario',
       phase: 4,
       stores: ['manejo_sanidad'],
-      summary: 'Ciclos oficiales de vacunación, controles parasitarios y recordatorios preventivos del hato.'
+      summary: 'Fechas de ciclos de vacunación, desparasitación y controles del hato.'
     },
     'manejo-potreros': {
       module: 'manejo',
@@ -194,7 +194,7 @@
       shortTitle: 'Rotación potreros',
       phase: 4,
       stores: ['potreros', 'animales'],
-      summary: 'Control de aforo, días de ocupación, días de descanso y rotación de lotes por potrero.'
+      summary: 'Días de ocupación, descanso de pasturas y movimiento de lotes entre potreros.'
     },
 
     // 5. Reportes y Datos
@@ -204,7 +204,7 @@
       shortTitle: 'Censo ICA',
       phase: 5,
       stores: ['animales'],
-      summary: 'Consolidado por rangos etarios y sexo para trámites sanitarios y ciclos de vacunación ICA.'
+      summary: 'Conteo por sexo y rangos de edad listo para ciclos de vacunación y trámites ICA.'
     },
     'reportes-prenez': {
       module: 'reportes',
@@ -212,7 +212,7 @@
       shortTitle: 'Estadísticas preñez',
       phase: 5,
       stores: ['reproduccion', 'animales', 'termo_semen'],
-      summary: 'Tasas de concepción por toro, inseminador, protocolo IATF y eficiencia reproductiva global.'
+      summary: 'Tasas de preñez por toro, inseminador y protocolo usado en la finca.'
     },
     'reportes-copias': {
       module: 'reportes',
@@ -474,9 +474,9 @@
 
   function updateHeaderIdentityDOM() {
     const topFinca = document.getElementById('topbar-finca-name');
-    const topMeta = document.getElementById('topbar-operador-meta');
     const drawerFinca = document.getElementById('drawer-finca-title');
-    const drawerOperador = document.getElementById('drawer-operador-subtitle');
+    const drawerOperadorSubtitle = document.getElementById('drawer-operador-subtitle');
+    const drawerOperadorName = document.getElementById('drawer-operador-name');
 
     const displayFinca = state.fincaNombre.trim() || 'Hatajo';
     const currentViewDef = VIEWS[state.currentView];
@@ -484,17 +484,15 @@
       ? displayFinca
       : (currentViewDef ? currentViewDef.title : displayFinca);
 
-    const displayOperador = state.operadorNombre.trim()
-      ? `Operador: ${state.operadorNombre.trim()}`
-      : 'Operador: Sin configurar';
-
     if (topFinca) topFinca.textContent = topTitle;
-    if (topMeta) topMeta.textContent = displayOperador;
     if (drawerFinca) drawerFinca.textContent = displayFinca;
-    if (drawerOperador) {
-      drawerOperador.textContent = state.operadorNombre.trim()
-        ? `Operador: ${state.operadorNombre.trim()}`
-        : 'Configure su finca en Reportes y Datos';
+    if (drawerOperadorSubtitle) {
+      drawerOperadorSubtitle.textContent = state.fincaNombre.trim()
+        ? 'Trabajo en corral sin internet'
+        : 'Finca sin configurar';
+    }
+    if (drawerOperadorName) {
+      drawerOperadorName.textContent = state.operadorNombre.trim() || 'Sin configurar';
     }
   }
 
@@ -515,6 +513,9 @@
     document.querySelectorAll('[data-storage-persist-badge]').forEach((el) => {
       el.textContent = label;
       el.classList.toggle('phase-badge--active', isProtected);
+    });
+    document.querySelectorAll('[data-storage-warn-notice]').forEach((el) => {
+      el.hidden = state.storagePersisted !== false;
     });
   }
 
@@ -554,28 +555,26 @@
      ======================================================================== */
 
   function updateConnectionIndicator() {
+    const offlineStrip = document.getElementById('offline-strip');
     const badge = document.getElementById('connection-badge');
-    const text = document.getElementById('connection-text');
     const drawerSw = document.getElementById('drawer-sw-status');
     const isOnline = navigator.onLine !== false;
 
-    if (badge && text) {
-      if (isOnline) {
-        badge.classList.remove('conn-badge--offline');
-        text.textContent = state.swReady ? 'Online · Offline listo' : 'Online';
-      } else {
-        badge.classList.add('conn-badge--offline');
-        text.textContent = 'Sin señal · Offline listo';
-      }
+    if (offlineStrip) {
+      offlineStrip.hidden = isOnline;
+    }
+
+    if (badge) {
+      badge.classList.toggle('conn-badge--offline', !isOnline);
     }
 
     if (drawerSw) {
-      if (state.swReady) {
-        drawerSw.textContent = 'Modo offline listo ✓';
-      } else if (!isOnline) {
-        drawerSw.textContent = 'Sin señal · Modo local activo';
+      if (!isOnline) {
+        drawerSw.textContent = 'Sin señal · Modo local';
+      } else if (state.swReady) {
+        drawerSw.textContent = 'Offline listo ✓';
       } else {
-        drawerSw.textContent = 'Caché local verificada';
+        drawerSw.textContent = 'Online · Local';
       }
     }
   }
@@ -762,9 +761,9 @@
         <div class="field-card__header">
           <div>
             <h2 class="field-card__title">Datos de la finca</h2>
-            <p class="field-card__subtitle">Se almacenan localmente en el store <code>config</code> de IndexedDB y persisten sin internet.</p>
+            <p class="field-card__subtitle">Identificación de la finca y del encargado guardada en este teléfono sin internet.</p>
           </div>
-          <span class="phase-badge phase-badge--active">Fase 1 Activo</span>
+          <span class="phase-badge phase-badge--active">Local</span>
         </div>
 
         <form id="form-datos-finca" novalidate>
@@ -1030,9 +1029,9 @@
     const isProtected = state.storagePersisted === true;
     return `
       <header class="view-header">
-        <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
+        <span class="view-header__kicker">Reportes y Datos</span>
         <h1 class="view-header__title">Copias de seguridad</h1>
-        <p class="view-header__desc">Configure los datos de la finca, verifique la persistencia sin conexión y gestione sus respaldos livianos JSON.</p>
+        <p class="view-header__desc">Configure los datos de la finca, revise el almacenamiento del teléfono y guarde copias de respaldo livianas.</p>
       </header>
 
       ${renderFarmConfigCard()}
@@ -1043,7 +1042,7 @@
         <div class="field-card__header">
           <div>
             <h2 class="field-card__title">Estado de ControlGanaderoDB (v${DB.DB_VERSION})</h2>
-            <p class="field-card__subtitle">Los 8 object stores fijos e índices ya están creados para soportar todas las fases sin migraciones destructivas.</p>
+            <p class="field-card__subtitle">Registros almacenados localmente en este teléfono.</p>
           </div>
           <span data-storage-persist-badge class="phase-badge${isProtected ? ' phase-badge--active' : ''}">${escapeHTML(storageLabel)}</span>
         </div>
@@ -1055,9 +1054,9 @@
   function renderFusionarView() {
     return `
       <header class="view-header">
-        <span class="view-header__kicker">Reportes y Datos · Fase 1</span>
+        <span class="view-header__kicker">Reportes y Datos</span>
         <h1 class="view-header__title">Fusionar 2º teléfono</h1>
-        <p class="view-header__desc">Una el trabajo de campo de dos teléfonos sin internet ni servidor central: los registros existentes se actualizan por ID y se avisa si aparecen chapetas repetidas.</p>
+        <p class="view-header__desc">Una el trabajo de campo de dos teléfonos sin internet: los registros se actualizan por ID y se avisa si aparecen chapetas repetidas.</p>
       </header>
 
       ${renderExportImportCard('fusionar')}
@@ -1134,7 +1133,7 @@
   }
 
   /* ========================================================================
-     Portada "Inicio" — Cabecera compacta + Barras Horizontales de Proporción
+     Portada "Inicio" — Tarjetas KPI con acento + Barra segmentada y tabla
      ======================================================================== */
 
   function formatTodayBadgeLabel() {
@@ -1146,13 +1145,13 @@
     if (!totalActive || totalActive <= 0) {
       return `
         <div class="herd-bars-empty">
-          <div class="herd-bars-empty__visual" aria-hidden="true">
-            <span class="herd-bars-empty__bar" style="width: 82%;"></span>
-            <span class="herd-bars-empty__bar" style="width: 56%;"></span>
-            <span class="herd-bars-empty__bar" style="width: 34%;"></span>
+          <div class="herd-segbar herd-segbar--empty" aria-hidden="true">
+            <span class="herd-segbar__ghost" style="flex-grow: 4;"></span>
+            <span class="herd-segbar__ghost" style="flex-grow: 2;"></span>
+            <span class="herd-segbar__ghost" style="flex-grow: 1;"></span>
           </div>
           <h3 class="herd-bars-empty__title">Aún no hay animales activos</h3>
-          <p class="herd-bars-empty__desc">Registre su primer bovino para ver la proporción real de su hato por categoría.</p>
+          <p class="herd-bars-empty__desc">Registre el primer bovino para ver la composición real de su hato por categoría.</p>
           <button type="button" class="btn btn--primary btn--sm" data-action="inicio-new-animal">+ Registrar primer animal</button>
         </div>
       `;
@@ -1171,43 +1170,60 @@
       })
       .map((entry) => entry.cat);
 
+    const activeCategories = sortedCategories.filter((cat) => (Number(cat.count) || 0) > 0);
+    const segmentsHTML = activeCategories.map((cat) => {
+      const count = Number(cat.count) || 0;
+      const rawPct = (count / totalActive) * 100;
+      const roundedPct = Math.round(rawPct);
+      const pctText = roundedPct === 0 ? '<1%' : `${roundedPct}%`;
+      const countUnit = count === 1 ? 'animal' : 'animales';
+      return `<button
+        type="button"
+        class="herd-segbar__seg"
+        data-goto-cat="${escapeHTML(cat.key)}"
+        style="flex-grow: ${count}; background-color: var(${escapeHTML(cat.colorVar)});"
+        title="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText})"
+        aria-label="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText}). Tocar para filtrar en Hato"
+      ></button>`;
+    }).join('');
+
     const rowsHTML = sortedCategories.map((cat) => {
       const count = Number(cat.count) || 0;
       const isActive = count > 0;
       const rawPct = isActive ? (count / totalActive) * 100 : 0;
       const roundedPct = isActive ? Math.round(rawPct) : 0;
-      const pctText = !isActive ? '' : (roundedPct === 0 ? '<1%' : `${roundedPct}%`);
-      const barWidth = isActive ? Math.min(100, rawPct).toFixed(2) : '0';
+      const pctText = !isActive ? '—' : (roundedPct === 0 ? '<1%' : `${roundedPct}%`);
       const countUnit = count === 1 ? 'animal' : 'animales';
-      const targetCat = cat.key;
-      const rowCls = isActive ? 'herd-bar-row' : 'herd-bar-row herd-bar-row--empty';
+      const rowCls = isActive ? 'herd-cat-row' : 'herd-cat-row herd-cat-row--empty';
       const attrs = isActive
-        ? ` data-goto-cat="${escapeHTML(targetCat)}" aria-label="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText}). Tocar para filtrar en Hato"`
+        ? ` data-goto-cat="${escapeHTML(cat.key)}" aria-label="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText}). Tocar para filtrar en Hato"`
         : ` disabled aria-label="${escapeHTML(cat.label)}: 0 animales"`;
-      const statsHTML = isActive
-        ? `<span class="herd-bar-row__count">${count} ${countUnit}</span><span class="herd-bar-row__pct">(${pctText})</span><span class="herd-bar-row__chev" aria-hidden="true"></span>`
-        : `<span class="herd-bar-row__zero">0</span>`;
-      const fillCls = isActive ? 'herd-bar-fill herd-bar-fill--active' : 'herd-bar-fill';
 
       return `
         <button type="button" class="${rowCls}"${attrs}>
-          <span class="herd-bar-row__top">
-            <span class="herd-bar-row__label">
-              <span class="herd-bar-row__dot" style="background-color: var(${escapeHTML(cat.colorVar)});" aria-hidden="true"></span>
-              <span class="herd-bar-row__name">${escapeHTML(cat.label)}</span>
-            </span>
-            <span class="herd-bar-row__stats">${statsHTML}</span>
+          <span class="herd-cat-row__label">
+            <span class="herd-cat-row__dot" style="background-color: var(${escapeHTML(cat.colorVar)});" aria-hidden="true"></span>
+            <span class="herd-cat-row__name">${escapeHTML(cat.label)}</span>
           </span>
-          <span class="herd-bar-track" aria-hidden="true">
-            <span class="${fillCls}" style="width: ${barWidth}%; background-color: var(${escapeHTML(cat.colorVar)});"></span>
-          </span>
+          <span class="herd-cat-row__count">${count}</span>
+          <span class="herd-cat-row__pct">${pctText}</span>
+          <span class="herd-cat-row__chev" aria-hidden="true"></span>
         </button>
       `;
     }).join('');
 
     const totalUnit = totalActive === 1 ? 'animal activo' : 'animales activos';
     return `
-      <div class="herd-bars-list" role="group" aria-label="Proporción de animales activos por categoría">
+      <div class="herd-segbar" role="group" aria-label="Distribución proporcional del hato por categoría">
+        ${segmentsHTML}
+      </div>
+      <div class="herd-cat-table" role="group" aria-label="Desglose tocable por categoría">
+        <div class="herd-cat-table__head" aria-hidden="true">
+          <span>Categoría</span>
+          <span class="herd-cat-table__num-head">Cant.</span>
+          <span class="herd-cat-table__num-head">%</span>
+          <span></span>
+        </div>
         ${rowsHTML}
       </div>
       <p class="herd-bars__footer">Total: <strong>${totalActive}</strong> ${totalUnit}</p>
@@ -1220,11 +1236,11 @@
       : { totalActive: 0, totalInactive: 0, totalLotes: 0, byCategory: [] };
 
     const fincaDisplay = state.fincaNombre.trim() || 'Mi finca ganadera';
-    const hasFincaName = Boolean(state.fincaNombre.trim());
+    const needsIdentitySetup = !state.fincaNombre.trim() || !state.operadorNombre.trim();
     const agendaDateLabel = formatTodayBadgeLabel();
     const barsSubtitle = summary.totalActive > 0
-      ? 'Distribución del hato activo · Toque una barra para filtrar.'
-      : 'Distribución actual del hato activo por categoría.';
+      ? 'Toque un segmento o categoría para ver ese grupo en Hato.'
+      : 'Composición actual del hato activo por categoría.';
 
     return `
       <article class="field-card farm-summary-card">
@@ -1239,27 +1255,34 @@
         </div>
 
         <div class="farm-summary-stats">
-          <button type="button" class="summary-kpi" data-goto-view="hato-lista">
+          <button type="button" class="summary-kpi summary-kpi--accent" data-goto-view="hato-lista">
             <span class="summary-kpi__num">${summary.totalActive}</span>
             <span class="summary-kpi__label">${summary.totalActive === 1 ? 'Animal activo' : 'Animales activos'}</span>
           </button>
-          <button type="button" class="summary-kpi" data-goto-view="hato-lotes">
+          <button type="button" class="summary-kpi summary-kpi--earth" data-goto-view="hato-lotes">
             <span class="summary-kpi__num">${summary.totalLotes}</span>
             <span class="summary-kpi__label">${summary.totalLotes === 1 ? 'Lote registrado' : 'Lotes registrados'}</span>
           </button>
         </div>
 
-        ${!hasFincaName ? `
+        ${needsIdentitySetup ? `
           <p class="farm-summary-card__config-hint">
             <button type="button" class="btn-link" data-goto-view="reportes-copias">Configurar nombre de la finca y operador →</button>
           </p>
+        ` : ''}
+
+        ${summary.totalActive > 0 ? `
+          <div class="inicio-storage-tip" data-storage-warn-notice${state.storagePersisted === false ? '' : ' hidden'}>
+            <span>Almacenamiento estándar: guarde copias de respaldo periódicas.</span>
+            <button type="button" class="btn-link" data-goto-view="reportes-copias">Respaldar →</button>
+          </div>
         ` : ''}
       </article>
 
       <article class="field-card herd-bars-card">
         <div class="field-card__header" style="margin-bottom: 4px;">
           <div>
-            <h2 class="field-card__title">Inventario de animales</h2>
+            <h2 class="field-card__title">Distribución del hato</h2>
             <p class="field-card__subtitle">${barsSubtitle}</p>
           </div>
         </div>
@@ -1276,23 +1299,24 @@
 
         <div class="agenda-empty">
           <span class="agenda-empty__icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="18" rx="3"/>
-              <line x1="16" y1="2" x2="16" y2="6"/>
-              <line x1="8" y1="2" x2="8" y2="6"/>
-              <line x1="3" y1="10" x2="21" y2="10"/>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+              <line x1="8" y1="3" x2="8" y2="7"/>
+              <line x1="16" y1="3" x2="16" y2="7"/>
+              <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+              <path d="M12 12.2c1.7 2 2.5 3.1 2.5 4.2a2.5 2.5 0 0 1-5 0c0-1.1.8-2.2 2.5-4.2z"/>
             </svg>
           </span>
           <div class="agenda-empty__body">
-            <p class="agenda-empty__title">Sin eventos programados aún</p>
-            <p class="agenda-empty__desc">Aquí aparecerán automáticamente los próximos partos, protocolos IATF, vacunas y retiros sanitarios en las Fases 3 y 4.</p>
+            <p class="agenda-empty__title">Sin pendientes programados</p>
+            <p class="agenda-empty__desc">Cuando registre servicios, protocolos IATF o tratamientos, aquí verá partos cercanos, dosis y retiros.</p>
           </div>
         </div>
 
         <div class="agenda-quick-links">
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-partos">Próximos partos · F3</button>
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-iatf">Tareas IATF · F3</button>
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-retiros">Retiros · F4</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-partos">Próximos partos</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-iatf">Tareas IATF</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-retiros">Retiros sanitarios</button>
         </div>
       </article>
     `;
@@ -1617,7 +1641,6 @@
 
   function renderCurrentView(scrollToTop = true) {
     const outlet = document.getElementById('view-outlet');
-    const statusStrip = document.getElementById('status-strip');
     const mainContainer = document.getElementById('app-main');
     const subnavStrip = document.getElementById('module-subnav');
     if (!outlet) return;
@@ -1625,10 +1648,6 @@
     const viewDef = VIEWS[state.currentView] || VIEWS['inicio-alertas'];
     const isInicioDashboard = state.currentView === 'inicio-alertas';
     const isFichaView = state.currentView === 'hato-ficha';
-
-    if (statusStrip) {
-      statusStrip.classList.toggle('status-strip--inicio', isInicioDashboard);
-    }
 
     if (mainContainer) {
       mainContainer.classList.toggle('main-container--ficha', isFichaView);
@@ -2594,7 +2613,7 @@
       });
     });
 
-    // Acceso rápido de tema de colores en el menú lateral
+    // Acceso rápido de tema de colores y edición de operador en el menú lateral
     const navDrawer = document.getElementById('nav-drawer');
     if (navDrawer) {
       navDrawer.addEventListener('click', (event) => {
@@ -2604,6 +2623,22 @@
         if (choice) {
           applyTheme(choice, { notify: true });
         }
+      });
+    }
+
+    const editOperatorBtn = document.getElementById('btn-drawer-edit-operator');
+    if (editOperatorBtn) {
+      editOperatorBtn.addEventListener('click', () => {
+        navigateToView('reportes-copias', {
+          onComplete: () => {
+            setTimeout(() => {
+              const target = state.fincaNombre.trim()
+                ? document.getElementById('input-operador-nombre')
+                : document.getElementById('input-finca-nombre');
+              if (target && typeof target.focus === 'function') target.focus();
+            }, 40);
+          }
+        });
       });
     }
 
@@ -2663,7 +2698,7 @@
       connBadge.addEventListener('click', () => {
         const netMsg = navigator.onLine !== false ? 'Online' : 'Sin señal (Modo offline listo)';
         const swMsg = state.swReady ? 'Caché PWA activa' : 'Almacenamiento local activo';
-        showToast(`${netMsg} · ${swMsg} · ${DB.DB_NAME} v${DB.DB_VERSION}`);
+        showToast(`${netMsg} · ${swMsg} · ${getStorageStatusLabel()} · ${DB.DB_NAME} v${DB.DB_VERSION}`);
       });
     }
 

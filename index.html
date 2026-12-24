@@ -167,20 +167,11 @@
     </div>
   </header>
 
-  <!-- Franja discreta de estado: operador actual y conexión offline -->
-  <div id="status-strip" class="status-strip">
-    <div class="status-strip__inner">
-      <span id="topbar-operador-meta" class="status-strip__operator">Operador: Sin configurar</span>
-      <button
-        type="button"
-        id="connection-badge"
-        class="status-strip__conn"
-        aria-live="polite"
-        title="Ver estado de conexión y almacenamiento offline"
-      >
-        <span class="conn-badge__dot" aria-hidden="true"></span>
-        <span id="connection-text">Offline listo</span>
-      </button>
+  <!-- Franja condicional solo visible sin señal -->
+  <div id="offline-strip" class="offline-strip" role="status" aria-live="polite" hidden>
+    <div class="offline-strip__inner">
+      <span class="conn-badge__dot" aria-hidden="true"></span>
+      <span>Sin señal · Guardando en este teléfono</span>
     </div>
   </div>
 
@@ -194,7 +185,7 @@
         <img class="drawer__logo" src="./icons/icon.svg" alt="" width="40" height="40">
         <div class="drawer__title-group">
           <p id="drawer-finca-title" class="drawer__title">Hatajo</p>
-          <p id="drawer-operador-subtitle" class="drawer__subtitle">Sin finca configurada aún</p>
+          <p id="drawer-operador-subtitle" class="drawer__subtitle">Trabajo en corral sin internet</p>
         </div>
       </div>
       <button type="button" id="btn-close-drawer" class="drawer__close-btn" aria-label="Cerrar menú lateral">
@@ -202,6 +193,16 @@
           <line x1="6" y1="6" x2="18" y2="18"/>
           <line x1="18" y1="6" x2="6" y2="18"/>
         </svg>
+      </button>
+    </div>
+
+    <div class="drawer__operator-bar">
+      <div class="drawer__operator-info">
+        <span class="drawer__operator-label">Operador</span>
+        <span id="drawer-operador-name" class="drawer__operator-value">Sin configurar</span>
+      </div>
+      <button type="button" id="btn-drawer-edit-operator" class="drawer__operator-edit" aria-label="Editar nombre de finca y operador">
+        Editar
       </button>
     </div>
 
@@ -228,15 +229,15 @@
           </button>
           <button type="button" id="nav-inicio-partos" class="drawer-sublink" data-view="inicio-partos">
             <span>Próximos partos</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-inicio-iatf" class="drawer-sublink" data-view="inicio-iatf">
             <span>Tareas IATF</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-inicio-retiros" class="drawer-sublink" data-view="inicio-retiros">
             <span>Retiros sanitarios</span>
-            <span class="drawer-sublink__tag">Fase 4</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
         </div>
       </div>
@@ -245,12 +246,11 @@
       <div class="accordion-group is-expanded" data-accordion-module="hato">
         <button type="button" id="acc-btn-hato" class="accordion-trigger" aria-expanded="true" aria-controls="acc-panel-hato">
           <span class="accordion-trigger__left">
-            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 7c-1.5-1.5-1.5-3.5 0-4.5 1 1.5 2.5 2.5 4.5 3h7c2-.5 3.5-1.5 4.5-3 1.5 1 1.5 3 0 4.5"/>
-              <path d="M6 7h12l1.5 6.5L17 20H7l-2.5-6.5L6 7z"/>
-              <circle cx="9.5" cy="12" r="1" fill="currentColor"/>
-              <circle cx="14.5" cy="12" r="1" fill="currentColor"/>
-              <path d="M9.5 16.5h5"/>
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 3.5Q9.5 2.5 10.5 2.5H13.5Q14.5 2.5 14.5 3.5L15 7.5L18 10Q19 10.8 19 12.2V19Q19 21 17 21H7Q5 21 5 19V12.2Q5 10.8 6 10L9 7.5Z"/>
+              <circle cx="12" cy="6" r="1.15" fill="currentColor" stroke="none"/>
+              <line x1="9" y1="13.5" x2="15" y2="13.5"/>
+              <line x1="10.5" y1="16.8" x2="13.5" y2="16.8"/>
             </svg>
             <span>Hato (Inventario)</span>
           </span>
@@ -282,10 +282,12 @@
       <div class="accordion-group" data-accordion-module="repro">
         <button type="button" id="acc-btn-repro" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-repro">
           <span class="accordion-trigger__left">
-            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="10" r="6"/>
-              <path d="M12 16v6"/>
-              <path d="M9 19h6"/>
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+              <line x1="8" y1="3" x2="8" y2="7"/>
+              <line x1="16" y1="3" x2="16" y2="7"/>
+              <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+              <path d="M12 12.2c1.7 2 2.5 3.1 2.5 4.2a2.5 2.5 0 0 1-5 0c0-1.1.8-2.2 2.5-4.2z"/>
             </svg>
             <span>Reproducción e IA</span>
           </span>
@@ -296,19 +298,19 @@
         <div id="acc-panel-repro" class="accordion-panel" role="region" aria-labelledby="acc-btn-repro">
           <button type="button" id="nav-repro-celos" class="drawer-sublink" data-view="repro-celos">
             <span>Celos (Regla AM/PM)</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-repro-iatf" class="drawer-sublink" data-view="repro-iatf">
             <span>Protocolos IATF</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-repro-termo" class="drawer-sublink" data-view="repro-termo">
             <span>Termo y pajillas</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-repro-palpaciones" class="drawer-sublink" data-view="repro-palpaciones">
             <span>Palpaciones y repaso con toro</span>
-            <span class="drawer-sublink__tag">Fase 3</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
         </div>
       </div>
@@ -317,10 +319,11 @@
       <div class="accordion-group" data-accordion-module="manejo">
         <button type="button" id="acc-btn-manejo" class="accordion-trigger" aria-expanded="false" aria-controls="acc-panel-manejo">
           <span class="accordion-trigger__left">
-            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="5" width="18" height="15" rx="2"/>
-              <path d="M12 9v7"/>
-              <path d="M8.5 12.5h7"/>
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/>
+              <rect x="3.5" y="7" width="17" height="13" rx="2.5"/>
+              <line x1="12" y1="10.5" x2="12" y2="16.5"/>
+              <line x1="9" y1="13.5" x2="15" y2="13.5"/>
             </svg>
             <span>Manejo y Sanidad</span>
           </span>
@@ -331,19 +334,19 @@
         <div id="acc-panel-manejo" class="accordion-panel" role="region" aria-labelledby="acc-btn-manejo">
           <button type="button" id="nav-manejo-pesajes" class="drawer-sublink" data-view="manejo-pesajes">
             <span>Pesajes y GDP</span>
-            <span class="drawer-sublink__tag">Fase 4</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-manejo-lotes" class="drawer-sublink" data-view="manejo-lotes">
             <span>Eventos por lote</span>
-            <span class="drawer-sublink__tag">Fase 4</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-manejo-calendario" class="drawer-sublink" data-view="manejo-calendario">
             <span>Calendario sanitario</span>
-            <span class="drawer-sublink__tag">Fase 4</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-manejo-potreros" class="drawer-sublink" data-view="manejo-potreros">
             <span>Rotación de potreros</span>
-            <span class="drawer-sublink__tag">Fase 4</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
         </div>
       </div>
@@ -352,7 +355,7 @@
       <div class="accordion-group is-expanded" data-accordion-module="reportes">
         <button type="button" id="acc-btn-reportes" class="accordion-trigger" aria-expanded="true" aria-controls="acc-panel-reportes">
           <span class="accordion-trigger__left">
-            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="accordion-trigger__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <ellipse cx="12" cy="5" rx="8" ry="3"/>
               <path d="M4 5v7c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
               <path d="M4 12v7c0 1.66 3.58 3 8 3s8-1.34 8-3v-7"/>
@@ -366,11 +369,11 @@
         <div id="acc-panel-reportes" class="accordion-panel" role="region" aria-labelledby="acc-btn-reportes">
           <button type="button" id="nav-reportes-ica" class="drawer-sublink" data-view="reportes-ica">
             <span>Resumen censo ICA</span>
-            <span class="drawer-sublink__tag">Fase 5</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-reportes-prenez" class="drawer-sublink" data-view="reportes-prenez">
             <span>Estadísticas de preñez</span>
-            <span class="drawer-sublink__tag">Fase 5</span>
+            <span class="drawer-sublink__tag">Próximo</span>
           </button>
           <button type="button" id="nav-reportes-copias" class="drawer-sublink" data-view="reportes-copias">
             <span>Copias de seguridad</span>
@@ -407,8 +410,11 @@
     </div>
 
     <div class="drawer__footer">
-      <span id="drawer-sw-status">Verificando caché offline…</span>
-      <span>ControlGanaderoDB v1</span>
+      <button type="button" id="connection-badge" class="drawer__status-btn" aria-live="polite" title="Ver estado de conexión y almacenamiento local">
+        <span class="conn-badge__dot" aria-hidden="true"></span>
+        <span id="drawer-sw-status">Modo local activo</span>
+      </button>
+      <span class="drawer__storage-meta" data-storage-persist-label>Almacenamiento local</span>
     </div>
   </aside>
 
@@ -427,7 +433,7 @@
   <nav id="bottom-nav" class="bottom-nav" aria-label="Accesos principales de campo">
     <div class="bottom-nav__inner">
       <button type="button" id="tab-inicio" class="bottom-nav__btn" data-bottom-module="inicio">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 10.5L12 3l9 7.5"/>
           <path d="M5 9.5V20h14V9.5"/>
           <path d="M9 20v-6h6v6"/>
@@ -436,29 +442,32 @@
       </button>
 
       <button type="button" id="tab-hato" class="bottom-nav__btn" data-bottom-module="hato">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 7c-1.5-1.5-1.5-3.5 0-4.5 1 1.5 2.5 2.5 4.5 3h7c2-.5 3.5-1.5 4.5-3 1.5 1 1.5 3 0 4.5"/>
-          <path d="M6 7h12l1.5 6.5L17 20H7l-2.5-6.5L6 7z"/>
-          <circle cx="9.5" cy="12" r="1" fill="currentColor"/>
-          <circle cx="14.5" cy="12" r="1" fill="currentColor"/>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 3.5Q9.5 2.5 10.5 2.5H13.5Q14.5 2.5 14.5 3.5L15 7.5L18 10Q19 10.8 19 12.2V19Q19 21 17 21H7Q5 21 5 19V12.2Q5 10.8 6 10L9 7.5Z"/>
+          <circle cx="12" cy="6" r="1.15" fill="currentColor" stroke="none"/>
+          <line x1="9" y1="13.5" x2="15" y2="13.5"/>
+          <line x1="10.5" y1="16.8" x2="13.5" y2="16.8"/>
         </svg>
         <span>Hato</span>
       </button>
 
       <button type="button" id="tab-repro" class="bottom-nav__btn" data-bottom-module="repro">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="10" r="6"/>
-          <path d="M12 16v6"/>
-          <path d="M9 19h6"/>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+          <line x1="8" y1="3" x2="8" y2="7"/>
+          <line x1="16" y1="3" x2="16" y2="7"/>
+          <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+          <path d="M12 12.2c1.7 2 2.5 3.1 2.5 4.2a2.5 2.5 0 0 1-5 0c0-1.1.8-2.2 2.5-4.2z"/>
         </svg>
         <span>Reproducción</span>
       </button>
 
       <button type="button" id="tab-manejo" class="bottom-nav__btn" data-bottom-module="manejo">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="15" rx="2"/>
-          <path d="M12 9v7"/>
-          <path d="M8.5 12.5h7"/>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7"/>
+          <rect x="3.5" y="7" width="17" height="13" rx="2.5"/>
+          <line x1="12" y1="10.5" x2="12" y2="16.5"/>
+          <line x1="9" y1="13.5" x2="15" y2="13.5"/>
         </svg>
         <span>Manejo</span>
       </button>
