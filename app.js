@@ -1156,7 +1156,7 @@
       const pctText = !isActive ? '' : (roundedPct === 0 ? '<1%' : `${roundedPct}%`);
       const barWidth = isActive ? Math.min(100, rawPct).toFixed(2) : '0';
       const countUnit = count === 1 ? 'animal' : 'animales';
-      const targetCat = cat.key === 'Otras' ? 'Todas' : cat.key;
+      const targetCat = cat.key;
       const rowCls = isActive ? 'herd-bar-row' : 'herd-bar-row herd-bar-row--empty';
       const attrs = isActive
         ? ` data-goto-cat="${escapeHTML(targetCat)}" aria-label="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText}). Tocar para filtrar en Hato"`

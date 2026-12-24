@@ -54,6 +54,7 @@
   const PHOTO_QUALITY_RETRY = 0.60;
   const PHOTO_RETRY_THRESHOLD_BYTES = 140 * 1024;
   const SIN_LOTE_FILTER_TOKEN = '__SIN_LOTE__';
+  const OTRAS_CATEGORIAS_FILTER_TOKEN = '__OTRAS_CATEGORIAS__';
 
   /* ========================================================================
      Estado Interno y Puente con app.js
@@ -99,12 +100,16 @@
     fichaPhotos: [],
     fichaPhotosAnimalId: null,
     fichaPhotosLoading: false,
+    fichaPhotosLoaded: false,
+    fichaPhotosError: false,
+    fichaPhotosErrorMsg: '',
     fichaNotice: '',
     lightboxPhotos: [],
     lightboxIndex: -1,
 
     // Formulario creación / edición
     editingAnimalId: null,
+    isSavingAnimal: false,
     formDraft: null,
     pendingPhotoSlots: { 1: null, 2: null, 3: null },
     slotCompressing: { 1: false, 2: false, 3: false },
@@ -136,6 +141,8 @@
   let bajaSearchDebounceTimer = null;
   let bulkSearchDebounceTimer = null;
   let listObserver = null;
+  let currentFilteredAnimals = [];
+  let renderedListCount = 0;
   let lastTriggerButtonForLightbox = null;
   let delegatedOutletEl = null;
   let activeOutletClick = null;
@@ -361,6 +368,10 @@
     return url;
   }
 
+  function isStandardCategory(cat) {
+    return ALL_CATEGORIES.includes(cat);
+  }
+
   function revokePhotoCacheEntry(photoId) {
     const cached = state.photoUrlCache.get(photoId);
     if (cached && cached.url) {
@@ -369,6 +380,29 @@
       } catch (_e) { /* noop */ }
       state.photoUrlCache.delete(photoId);
     }
+  }
+
+  function clearPhotoUrlCache() {
+    state.photoUrlCache.forEach((entry) => {
+      if (entry && entry.url) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch (_e) { /* noop */ }
+      }
+    });
+    state.photoUrlCache.clear();
+  }
+
+  function getSlotPreviewUrl(slot) {
+    if (!slot || slot.status === 'removed') return '';
+    if (slot.status === 'existing' && slot.existingId && slot.blob instanceof Blob) {
+      return getOrCreatePhotoUrl({
+        id: slot.existingId,
+        blob: slot.blob,
+        updated_at: slot.updated_at || ''
+      });
+    }
+    return slot.previewUrl || '';
   }
 
   function revokePendingSlotPreview(slotObj) {
@@ -406,43 +440,100 @@
     return seed;
   }
 
-  function rebuildPrimaryPhotosMap(allPhotos) {
-    const nextMap = new Map();
-    const seenPhotoIds = new Set();
-
-    allPhotos.forEach((photo) => {
-      if (!photo || photo.deleted === true || !photo.animal_id || !photo.id) return;
-      seenPhotoIds.add(photo.id);
-      const existing = nextMap.get(photo.animal_id);
-      const ord = Number(photo.orden) || 99;
-      if (!existing || ord < (Number(existing.orden) || 99)) {
-        nextMap.set(photo.animal_id, photo);
-      }
-    });
-
-    // Liberar URLs de fotos eliminadas del store
-    Array.from(state.photoUrlCache.keys()).forEach((photoId) => {
-      if (!seenPhotoIds.has(photoId)) {
-        revokePhotoCacheEntry(photoId);
-      }
-    });
-
-    state.primaryPhotoByAnimalId = nextMap;
-  }
-
-  async function reloadFromDB() {
-    const [rawAnimals, allPhotos, lotesList, hierroVal] = await Promise.all([
-      DB.getAll('animales'),
-      DB.getAll('fotos'),
-      ensureLotesSeeded(),
-      DB.getConfigValue('ultimo_hierro', '')
-    ]);
-
-    const normalizedAnimals = (rawAnimals || []).map((a) => Object.assign({}, a, {
+  function normalizeAnimalForState(a) {
+    return Object.assign({}, a, {
       estado: a.estado || 'Activo',
       lote: typeof a.lote === 'string' ? a.lote.trim() : '',
       _searchText: buildSearchText(a)
-    }));
+    });
+  }
+
+  function upsertAnimalInMemory(savedAnimal) {
+    if (!savedAnimal || !savedAnimal.id) return;
+    const normalized = normalizeAnimalForState(savedAnimal);
+    const idx = state.animals.findIndex((a) => a && a.id === normalized.id);
+    if (idx >= 0) {
+      state.animals[idx] = normalized;
+    } else {
+      state.animals.push(normalized);
+    }
+    state.animals.sort(compareChapeta);
+    state.animalsById.set(normalized.id, normalized);
+    if (normalized.estado !== 'Activo') {
+      state.bulkSelectedIds.delete(normalized.id);
+    }
+  }
+
+  function pruneUnusedPhotoUrls(primaryMap) {
+    const keepPhotoIds = new Set();
+    primaryMap.forEach((photo) => {
+      if (photo && photo.id) keepPhotoIds.add(photo.id);
+    });
+    if (state.fichaPhotosAnimalId === state.selectedAnimalId) {
+      state.fichaPhotos.forEach((photo) => {
+        if (photo && photo.id) keepPhotoIds.add(photo.id);
+      });
+    }
+    Array.from(state.photoUrlCache.keys()).forEach((photoId) => {
+      if (!keepPhotoIds.has(photoId)) {
+        revokePhotoCacheEntry(photoId);
+      }
+    });
+  }
+
+  async function refreshAnimalPhotosInMemory(animalId) {
+    if (!animalId) return;
+    const photos = await DB.getByIndex('fotos', 'animal_id', animalId);
+    const sorted = (photos || [])
+      .filter((p) => p && p.deleted !== true)
+      .sort((x, y) => (Number(x.orden) || 99) - (Number(y.orden) || 99));
+
+    const prevPrimary = state.primaryPhotoByAnimalId.get(animalId);
+    if (sorted.length > 0) {
+      state.primaryPhotoByAnimalId.set(animalId, sorted[0]);
+      if (prevPrimary && prevPrimary.id && prevPrimary.id !== sorted[0].id) {
+        const stillInFicha = state.selectedAnimalId === animalId && sorted.some((p) => p.id === prevPrimary.id);
+        if (!stillInFicha) {
+          revokePhotoCacheEntry(prevPrimary.id);
+        }
+      }
+    } else {
+      state.primaryPhotoByAnimalId.delete(animalId);
+      if (prevPrimary && prevPrimary.id) {
+        revokePhotoCacheEntry(prevPrimary.id);
+      }
+    }
+
+    if (state.selectedAnimalId === animalId) {
+      state.fichaPhotos = sorted;
+      state.fichaPhotosAnimalId = animalId;
+      state.fichaPhotosLoaded = true;
+      state.fichaPhotosError = false;
+      state.fichaPhotosErrorMsg = '';
+    }
+  }
+
+  async function reloadFromDB(options = {}) {
+    const shouldLoadPhotos = typeof options.includePhotos === 'boolean'
+      ? options.includePhotos
+      : !state.loaded;
+
+    const tasks = [
+      DB.getAll('animales'),
+      ensureLotesSeeded(),
+      DB.getConfigValue('ultimo_hierro', '')
+    ];
+    if (shouldLoadPhotos) {
+      tasks.push(DB.getPrimaryPhotosMap());
+    }
+
+    const results = await Promise.all(tasks);
+    const rawAnimals = results[0];
+    const lotesList = results[1];
+    const hierroVal = results[2];
+    const nextPrimaryPhotos = shouldLoadPhotos ? results[3] : null;
+
+    const normalizedAnimals = (rawAnimals || []).map(normalizeAnimalForState);
     normalizedAnimals.sort(compareChapeta);
 
     const byId = new Map();
@@ -454,15 +545,26 @@
     state.animalsById = byId;
     state.lotes = lotesList;
     state.ultimoHierro = typeof hierroVal === 'string' ? hierroVal : '';
-    rebuildPrimaryPhotosMap(allPhotos || []);
-    state.loaded = true;
 
-    // Si estamos viendo la ficha de un animal, invalidar caché de sus fotos para reflejar cambios
-    if (state.selectedAnimalId && state.fichaPhotosAnimalId === state.selectedAnimalId) {
-      state.fichaPhotos = (allPhotos || [])
-        .filter((p) => p && p.deleted !== true && p.animal_id === state.selectedAnimalId)
-        .sort((x, y) => (Number(x.orden) || 99) - (Number(y.orden) || 99));
+    if (shouldLoadPhotos && nextPrimaryPhotos instanceof Map) {
+      state.primaryPhotoByAnimalId = nextPrimaryPhotos;
+      pruneUnusedPhotoUrls(nextPrimaryPhotos);
+      if (state.selectedAnimalId && state.fichaPhotosAnimalId === state.selectedAnimalId) {
+        state.fichaPhotosLoaded = false;
+        state.fichaPhotosError = false;
+        state.fichaPhotosErrorMsg = '';
+      }
+    } else {
+      Array.from(state.primaryPhotoByAnimalId.keys()).forEach((animalId) => {
+        if (!byId.has(animalId)) {
+          const orphan = state.primaryPhotoByAnimalId.get(animalId);
+          state.primaryPhotoByAnimalId.delete(animalId);
+          if (orphan && orphan.id) revokePhotoCacheEntry(orphan.id);
+        }
+      });
     }
+
+    state.loaded = true;
 
     // Limpiar selección masiva de IDs que ya no sean activos
     Array.from(state.bulkSelectedIds).forEach((id) => {
@@ -475,7 +577,7 @@
 
   async function ensureSeededAndLoaded(force = false) {
     if (!state.loaded || force) {
-      await reloadFromDB();
+      await reloadFromDB({ includePhotos: true });
     }
   }
 
@@ -735,6 +837,7 @@
           state.pendingPhotoSlots[slotNum] = {
             status: 'existing',
             existingId: p.id,
+            updated_at: p.updated_at || '',
             blob: p.blob || null,
             mime: p.mime || (p.blob ? p.blob.type : 'image/webp'),
             size_bytes: p.size_bytes || (p.blob ? p.blob.size : 0),
@@ -761,6 +864,9 @@
     if (state.fichaPhotosAnimalId !== state.selectedAnimalId) {
       state.fichaPhotos = [];
       state.fichaPhotosAnimalId = null;
+      state.fichaPhotosLoaded = false;
+      state.fichaPhotosError = false;
+      state.fichaPhotosErrorMsg = '';
     }
   }
 
@@ -779,8 +885,20 @@
       if (state.selectedAnimalId === animalId) {
         state.fichaPhotos = sorted;
         state.fichaPhotosAnimalId = animalId;
+        state.fichaPhotosLoaded = true;
+        state.fichaPhotosError = false;
+        state.fichaPhotosErrorMsg = '';
       }
     } catch (err) {
+      if (state.selectedAnimalId === animalId) {
+        state.fichaPhotos = [];
+        state.fichaPhotosAnimalId = animalId;
+        state.fichaPhotosLoaded = true;
+        state.fichaPhotosError = true;
+        state.fichaPhotosErrorMsg = err && err.message
+          ? err.message
+          : 'No se pudieron leer las fotos desde el almacenamiento local.';
+      }
       host.reportError(err, 'Error cargando galería de fotos');
     } finally {
       state.fichaPhotosLoading = false;
@@ -797,7 +915,11 @@
   }
 
   function applyCategoriaFilterAndOpenList(categoria) {
-    state.filterCategoria = categoria || 'Todas';
+    if (categoria === 'Otras' || categoria === OTRAS_CATEGORIAS_FILTER_TOKEN) {
+      state.filterCategoria = OTRAS_CATEGORIAS_FILTER_TOKEN;
+    } else {
+      state.filterCategoria = categoria || 'Todas';
+    }
     state.filterLote = 'Todos';
     state.searchQuery = '';
     state.showInactive = false;
@@ -823,7 +945,7 @@
     state.animals.forEach((a) => {
       if (a.estado === 'Activo') {
         totalActive += 1;
-        if (countsByKey.has(a.categoria)) {
+        if (isStandardCategory(a.categoria) && countsByKey.has(a.categoria)) {
           countsByKey.set(a.categoria, countsByKey.get(a.categoria) + 1);
         } else {
           otherCount += 1;
@@ -970,7 +1092,11 @@
       }
 
       if (!showInactive && !isActive) continue;
-      if (cat !== 'Todas' && a.categoria !== cat) continue;
+      if (cat === OTRAS_CATEGORIAS_FILTER_TOKEN) {
+        if (isStandardCategory(a.categoria)) continue;
+      } else if (cat !== 'Todas' && a.categoria !== cat) {
+        continue;
+      }
 
       if (lote === SIN_LOTE_FILTER_TOKEN) {
         if ((a.lote || '').trim() !== '') continue;
@@ -1039,9 +1165,38 @@
     return count;
   }
 
+  function renderActiveFiltersBarHTML() {
+    const chips = [];
+    if (state.filterCategoria !== 'Todas') {
+      const catLabel = state.filterCategoria === OTRAS_CATEGORIAS_FILTER_TOKEN
+        ? 'Otras'
+        : state.filterCategoria;
+      chips.push(
+        `<button type="button" class="chip-link" data-clear-filter="categoria" aria-label="Quitar filtro de categoría ${esc(catLabel)}">Categoría: ${esc(catLabel)} ✕</button>`
+      );
+    }
+    if (state.filterLote !== 'Todos') {
+      const loteLabel = state.filterLote === SIN_LOTE_FILTER_TOKEN
+        ? 'Sin lote asignado'
+        : state.filterLote;
+      chips.push(
+        `<button type="button" class="chip-link" data-clear-filter="lote" aria-label="Quitar filtro de lote ${esc(loteLabel)}">Lote: ${esc(loteLabel)} ✕</button>`
+      );
+    }
+    if (state.showInactive) {
+      chips.push(
+        '<button type="button" class="chip-link" data-clear-filter="inactive" aria-label="Ocultar animales inactivos">Incluye inactivos ✕</button>'
+      );
+    }
+    if (chips.length === 0) return '';
+    return `${chips.join('')}<button type="button" class="btn-link" data-action="clear-list-filters" style="margin-left: 6px;">Limpiar filtros</button>`;
+  }
+
   function renderListaResultsInner() {
     const { matched, totalActive, totalInactive } = getFilteredAnimalsForList();
+    currentFilteredAnimals = matched;
     const slice = matched.slice(0, state.visibleLimit);
+    renderedListCount = slice.length;
     const remaining = Math.max(0, matched.length - slice.length);
     const activeFiltersCount = getActiveListFiltersCount();
 
@@ -1073,7 +1228,7 @@
       `;
     } else {
       cardsHTML = `
-        <div class="animal-list">
+        <div id="hato-animal-list" class="animal-list">
           ${slice.map(buildAnimalCardHTML).join('')}
         </div>
         ${remaining > 0 ? `
@@ -1087,6 +1242,56 @@
     }
 
     return { countText, hasFilters, activeFiltersCount, cardsHTML, totalInactive };
+  }
+
+  function appendNextListPage() {
+    const animalListEl = document.getElementById('hato-animal-list');
+    if (!animalListEl) {
+      updateListResultsInPlace();
+      return;
+    }
+
+    const totalMatched = currentFilteredAnimals.length;
+    if (renderedListCount >= totalMatched) {
+      disconnectListObserver();
+      const sentinel = document.getElementById('hato-load-more-sentinel');
+      if (sentinel && sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+      return;
+    }
+
+    const nextSlice = currentFilteredAnimals.slice(renderedListCount, renderedListCount + LIST_PAGE_SIZE);
+    if (nextSlice.length === 0) return;
+
+    const template = document.createElement('template');
+    template.innerHTML = nextSlice.map(buildAnimalCardHTML).join('');
+    animalListEl.appendChild(template.content);
+
+    renderedListCount += nextSlice.length;
+    state.visibleLimit = Math.max(state.visibleLimit, renderedListCount);
+    const remaining = Math.max(0, totalMatched - renderedListCount);
+    const sentinel = document.getElementById('hato-load-more-sentinel');
+
+    if (remaining > 0) {
+      const loadMoreBtn = document.getElementById('btn-hato-load-more');
+      if (loadMoreBtn) {
+        loadMoreBtn.textContent = `Cargar más animales (quedan ${remaining})`;
+      }
+      if (listObserver && sentinel) {
+        listObserver.unobserve(sentinel);
+        listObserver.observe(sentinel);
+      }
+    } else {
+      disconnectListObserver();
+      if (sentinel && sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+    }
+  }
+
+  function updateActiveFiltersBarDOM() {
+    const bar = document.getElementById('hato-active-filters-bar');
+    if (!bar) return;
+    const html = renderActiveFiltersBarHTML();
+    bar.innerHTML = html;
+    bar.hidden = !html;
   }
 
   function updateListResultsInPlace() {
@@ -1104,6 +1309,7 @@
     if (toggleBtn) toggleBtn.classList.toggle('tiene-activos', activeFiltersCount > 0);
     if (toggleLabel) toggleLabel.textContent = activeFiltersCount > 0 ? `Filtros (${activeFiltersCount})` : 'Filtros';
     if (inactiveLabel) inactiveLabel.textContent = `Mostrar también inactivos (${totalInactive})`;
+    updateActiveFiltersBarDOM();
     listWrap.innerHTML = cardsHTML;
     setupListSentinelObserver();
   }
@@ -1122,11 +1328,7 @@
 
     listObserver = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {
-        const prevLimit = state.visibleLimit;
-        state.visibleLimit += LIST_PAGE_SIZE;
-        if (state.visibleLimit !== prevLimit) {
-          updateListResultsInPlace();
-        }
+        appendNextListPage();
       }
     }, { rootMargin: '220px 0px' });
 
@@ -1137,11 +1339,19 @@
     const effectiveLotes = getEffectiveLotes();
     const { sinLote } = getActiveCountsByLote();
     const { countText, hasFilters, activeFiltersCount, cardsHTML, totalInactive } = renderListaResultsInner();
+    const hasOtrasCategorias = state.animals.some((a) => !isStandardCategory(a.categoria));
+    const activeFiltersBarHTML = renderActiveFiltersBarHTML();
 
-    const categoryOptions = ['Todas'].concat(ALL_CATEGORIES).map((cat) => {
-      const label = cat === 'Todas' ? 'Todas las categorías' : cat;
-      return `<option value="${esc(cat)}"${state.filterCategoria === cat ? ' selected' : ''}>${esc(label)}</option>`;
-    }).join('');
+    const categoryOptionItems = [
+      { value: 'Todas', label: 'Todas las categorías' },
+      ...ALL_CATEGORIES.map((cat) => ({ value: cat, label: cat }))
+    ];
+    if (hasOtrasCategorias || state.filterCategoria === OTRAS_CATEGORIAS_FILTER_TOKEN) {
+      categoryOptionItems.push({ value: OTRAS_CATEGORIAS_FILTER_TOKEN, label: 'Otras categorías' });
+    }
+    const categoryOptions = categoryOptionItems.map((item) => (
+      `<option value="${esc(item.value)}"${state.filterCategoria === item.value ? ' selected' : ''}>${esc(item.label)}</option>`
+    )).join('');
 
     const loteOptionsArr = [
       { value: 'Todos', label: 'Todos los lotes' },
@@ -1197,6 +1407,8 @@
         </button>
       </div>
 
+      <div id="hato-active-filters-bar" role="region" aria-label="Filtros activos" style="margin-bottom: 10px;"${activeFiltersBarHTML ? '' : ' hidden'}>${activeFiltersBarHTML}</div>
+
       <section id="hato-filters-panel" class="panel-desplegable" aria-label="Filtros del hato"${state.filtersPanelOpen ? '' : ' hidden'}>
         <div class="panel-desplegable__header">
           <h2 class="panel-desplegable__titulo">Filtros del hato</h2>
@@ -1239,12 +1451,13 @@
   function renderPhotoSlotHTML(slotNum) {
     const slot = state.pendingPhotoSlots[slotNum];
     const compressing = state.slotCompressing[slotNum];
-    const hasPhoto = slot && slot.status !== 'removed' && slot.previewUrl;
+    const previewUrl = getSlotPreviewUrl(slot);
+    const hasPhoto = slot && slot.status !== 'removed' && previewUrl;
     const label = slotNum === 1 ? 'Foto 1 · Principal' : `Foto ${slotNum}`;
 
     if (compressing) {
       return `
-        <div class="photo-slot photo-slot--busy">
+        <div class="photo-slot photo-slot--busy" data-slot-container="${slotNum}">
           <div class="photo-slot__title">${esc(label)}</div>
           <div class="photo-slot__placeholder">
             <strong>Comprimiendo…</strong>
@@ -1261,10 +1474,10 @@
       const metaLine = [sizeStr, fmtStr, dims].filter(Boolean).join(' · ');
 
       return `
-        <div class="photo-slot photo-slot--filled">
+        <div class="photo-slot photo-slot--filled" data-slot-container="${slotNum}">
           <div class="photo-slot__title">${esc(label)}</div>
           <button type="button" class="photo-slot__preview-btn" data-preview-slot="${slotNum}" aria-label="Ampliar ${esc(label)}">
-            <img src="${esc(slot.previewUrl)}" alt="${esc(label)}">
+            <img src="${esc(previewUrl)}" alt="${esc(label)}">
           </button>
           ${metaLine ? `<div class="photo-slot__meta">${esc(metaLine)}</div>` : ''}
           <div class="photo-slot__actions">
@@ -1277,7 +1490,7 @@
     }
 
     return `
-      <div class="photo-slot">
+      <div class="photo-slot" data-slot-container="${slotNum}">
         <div class="photo-slot__title">${esc(label)}</div>
         <label class="photo-slot__drop" for="input-foto-slot-${slotNum}">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1289,6 +1502,21 @@
         <input type="file" id="input-foto-slot-${slotNum}" class="sr-only" accept="image/*" data-photo-slot="${slotNum}">
       </div>
     `;
+  }
+
+  function updatePhotoSlotDOM(slotNum) {
+    const grid = document.getElementById('photo-slots-grid');
+    if (!grid) return false;
+    const target = grid.querySelector(`[data-slot-container="${slotNum}"]`);
+    if (!target) return false;
+
+    const template = document.createElement('template');
+    template.innerHTML = renderPhotoSlotHTML(slotNum).trim();
+    const nextNode = template.content.firstElementChild;
+    if (!nextNode) return false;
+
+    target.replaceWith(nextNode);
+    return true;
   }
 
   function renderNuevoView() {
@@ -1527,15 +1755,15 @@
           <div id="dup-confirm-box" class="warning-box warning-box--action" hidden>
             <strong>¿Desea guardar de todas formas con la chapeta "#${esc(d.chapeta)}" repetida?</strong>
             <div class="btn-row" style="margin-top: 10px;">
-              <button type="button" id="btn-confirm-dup-save" class="btn btn--earth">Sí, guardar con chapeta repetida</button>
+              <button type="button" id="btn-confirm-dup-save" class="btn btn--earth"${state.isSavingAnimal ? ' disabled' : ''}>Sí, guardar con chapeta repetida</button>
               <button type="button" id="btn-cancel-dup-save" class="btn btn--secondary">Revisar chapeta</button>
             </div>
           </div>
         ` : ''}
 
         <div class="btn-row" style="margin-top: 18px;">
-          <button type="submit" id="btn-guardar-animal" class="btn btn--primary btn--full">
-            <span>${isEditing ? 'Guardar cambios de la ficha' : 'Guardar animal'}</span>
+          <button type="submit" id="btn-guardar-animal" class="btn btn--primary btn--full"${state.isSavingAnimal ? ' disabled' : ''}>
+            <span>${state.isSavingAnimal ? 'Guardando…' : (isEditing ? 'Guardar cambios de la ficha' : 'Guardar animal')}</span>
           </button>
         </div>
       </form>
@@ -1871,6 +2099,18 @@
             ${animal.valor_venta !== null && typeof animal.valor_venta !== 'undefined' && animal.valor_venta !== '' ? ` · Valor: <strong>${esc(formatCOP(animal.valor_venta))}</strong>` : ''}
           </div>
           ${animal.motivo_baja ? `<div>Motivo: ${esc(animal.motivo_baja)}</div>` : ''}
+        </div>
+      ` : ''}
+
+      ${state.fichaPhotosError && state.fichaPhotosAnimalId === animal.id ? `
+        <div class="warning-box" role="alert" style="margin-top:0; margin-bottom:14px;">
+          <strong>No se pudieron cargar las fotos de este animal</strong>
+          <div style="font-size: 0.86rem; margin-top: 4px; font-weight: 500;">
+            ${esc(state.fichaPhotosErrorMsg || 'Ocurrió un inconveniente al leer el almacenamiento local.')}
+          </div>
+          <div class="btn-row" style="margin-top: 10px;">
+            <button type="button" class="btn btn--secondary btn--sm" data-action="retry-ficha-photos">Reintentar</button>
+          </div>
         </div>
       ` : ''}
 
@@ -2387,7 +2627,11 @@
     }
     if (viewId === 'hato-ficha') {
       outlet.innerHTML = renderFichaView();
-      if (state.selectedAnimalId && state.fichaPhotosAnimalId !== state.selectedAnimalId && !state.fichaPhotosLoading) {
+      const needsPhotos = state.selectedAnimalId && (
+        !state.fichaPhotosLoaded ||
+        state.fichaPhotosAnimalId !== state.selectedAnimalId
+      );
+      if (needsPhotos && !state.fichaPhotosLoading) {
         const targetId = state.selectedAnimalId;
         loadFichaPhotos(targetId).then(() => {
           if (state.selectedAnimalId === targetId) {
@@ -2459,20 +2703,20 @@
       });
       delete cleanRecord._searchText;
 
-      await DB.put('animales', cleanRecord);
-      await reloadFromDB();
+      const saved = await DB.put('animales', cleanRecord);
+      upsertAnimalInMemory(saved);
       await host.refreshStats();
 
       if (prefix === 'ficha') {
         state.fichaInlinePanel = null;
-        state.fichaNotice = `Salida registrada como "${cleanRecord.estado}" el ${formatDateDisplay(fechaBaja)}.`;
+        state.fichaNotice = `Salida registrada como "${saved.estado}" el ${formatDateDisplay(fechaBaja)}.`;
       } else {
         state.showNewBajaForm = false;
-        state.bajaNotice = `Baja registrada para #${cleanRecord.chapeta} (${cleanRecord.estado}).`;
+        state.bajaNotice = `Baja registrada para #${saved.chapeta} (${saved.estado}).`;
       }
 
       host.rerenderCurrentView(false);
-      host.showToast(`#${cleanRecord.chapeta} marcado como ${cleanRecord.estado}.`);
+      host.showToast(`#${saved.chapeta} marcado como ${saved.estado}.`);
     } catch (err) {
       host.reportError(err, 'Error registrando baja/venta');
     }
@@ -2491,18 +2735,18 @@
       });
       delete cleanRecord._searchText;
 
-      await DB.put('animales', cleanRecord);
-      await reloadFromDB();
+      const saved = await DB.put('animales', cleanRecord);
+      upsertAnimalInMemory(saved);
       await host.refreshStats();
 
       state.confirmReactivateId = null;
       if (sourceContext === 'ficha') {
-        state.fichaNotice = `Animal #${cleanRecord.chapeta} reactivado al hato activo.`;
+        state.fichaNotice = `Animal #${saved.chapeta} reactivado al hato activo.`;
       } else {
-        state.bajaNotice = `Animal #${cleanRecord.chapeta} reactivado correctamente.`;
+        state.bajaNotice = `Animal #${saved.chapeta} reactivado correctamente.`;
       }
       host.rerenderCurrentView(false);
-      host.showToast(`#${cleanRecord.chapeta} reactivado.`);
+      host.showToast(`#${saved.chapeta} reactivado.`);
     } catch (err) {
       host.reportError(err, 'Error reactivando animal');
     }
@@ -2560,14 +2804,36 @@
     `;
   }
 
+  function setAnimalSaveButtonsDisabled(disabled) {
+    const saveBtn = document.getElementById('btn-guardar-animal');
+    const confirmDupBtn = document.getElementById('btn-confirm-dup-save');
+    if (saveBtn) {
+      saveBtn.disabled = disabled;
+      const labelSpan = saveBtn.querySelector('span');
+      if (labelSpan) {
+        if (disabled) {
+          labelSpan.textContent = 'Guardando…';
+        } else {
+          labelSpan.textContent = state.editingAnimalId ? 'Guardar cambios de la ficha' : 'Guardar animal';
+        }
+      }
+    }
+    if (confirmDupBtn) {
+      confirmDupBtn.disabled = disabled;
+    }
+  }
+
   async function handlePhotoSelected(slotNum, file) {
     if (!file) return;
-    syncDraftFromFormDOM();
+    const sessionDraft = state.formDraft;
     state.slotCompressing[slotNum] = true;
-    host.rerenderCurrentView(false);
+    updatePhotoSlotDOM(slotNum);
 
     try {
       const compressed = await compressImageFile(file);
+      if (state.formDraft !== sessionDraft) {
+        return;
+      }
       const prev = state.pendingPhotoSlots[slotNum];
       revokePendingSlotPreview(prev);
 
@@ -2584,17 +2850,28 @@
 
       host.showToast(`Foto ${slotNum} comprimida (${formatBytesKB(compressed.size_bytes)} · ${getPhotoFormatLabel(compressed.mime)}).`);
     } catch (err) {
-      host.reportError(err, `Error procesando foto ${slotNum}`);
+      if (state.formDraft === sessionDraft) {
+        host.reportError(err, `Error procesando foto ${slotNum}`);
+      }
     } finally {
       state.slotCompressing[slotNum] = false;
-      host.rerenderCurrentView(false);
+      if (state.formDraft === sessionDraft) {
+        updatePhotoSlotDOM(slotNum);
+      }
     }
   }
 
   async function handleSaveAnimalForm(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    if (state.isSavingAnimal) {
+      return;
+    }
+
     syncDraftFromFormDOM();
     const d = state.formDraft;
+    if (!d) return;
     state.formError = '';
 
     const chapeta = String(d.chapeta || '').trim();
@@ -2637,19 +2914,22 @@
       return;
     }
 
-    const saveBtn = document.getElementById('btn-guardar-animal');
-    try {
-      if (saveBtn) saveBtn.disabled = true;
+    state.isSavingAnimal = true;
+    setAnimalSaveButtonsDisabled(true);
 
+    try {
       const razaFinal = d.razaPreset === 'Otra'
         ? (String(d.razaCustom || '').trim() || 'Otra')
         : d.razaPreset;
 
       const hierroFinal = String(d.hierro || '').trim();
+      const wasEditing = Boolean(state.editingAnimalId);
       const existing = state.editingAnimalId ? state.animalsById.get(state.editingAnimalId) : null;
+      const targetAnimalId = state.editingAnimalId || DB.generateUUIDv4();
 
       // Objeto del store "animales": NUNCA incluir fotos aquí
       const animalRecord = Object.assign({}, existing || {}, {
+        id: targetAnimalId,
         chapeta,
         nombre: String(d.nombre || '').trim(),
         sexo: d.sexo === 'Macho' ? 'Macho' : 'Hembra',
@@ -2667,20 +2947,19 @@
         deleted: false
       });
       delete animalRecord._searchText;
-      if (state.editingAnimalId) {
-        animalRecord.id = state.editingAnimalId;
-      }
 
-      const savedAnimal = await DB.put('animales', animalRecord);
+      // Preparar arreglos en memoria ANTES de abrir la transacción IndexedDB
+      const photosToPut = [];
+      const photoIdsToDelete = [];
+      const replacedPhotoIds = [];
 
-      // Persistir fotos únicamente en el store "fotos" vinculadas por animal_id
       for (let slotNum = 1; slotNum <= 3; slotNum += 1) {
         const slot = state.pendingPhotoSlots[slotNum];
         if (!slot) continue;
 
         if (slot.status === 'new' && slot.blob) {
           const photoPayload = {
-            animal_id: savedAnimal.id,
+            animal_id: targetAnimalId,
             orden: slotNum,
             blob: slot.blob,
             mime: slot.mime || slot.blob.type || 'image/webp',
@@ -2691,37 +2970,63 @@
           };
           if (slot.existingId) {
             photoPayload.id = slot.existingId;
+            replacedPhotoIds.push(slot.existingId);
           }
-          await DB.put('fotos', photoPayload);
+          photosToPut.push(photoPayload);
         } else if (slot.status === 'removed' && slot.existingId) {
-          await DB.deletePhoto(slot.existingId);
-          revokePhotoCacheEntry(slot.existingId);
+          photoIdsToDelete.push(slot.existingId);
         }
       }
 
+      // Guardado atómico único en ['animales', 'fotos']
+      const { animal: savedAnimal } = await DB.saveAnimalWithPhotos(
+        animalRecord,
+        photosToPut,
+        photoIdsToDelete
+      );
+
+      // Revocar URLs de fotos eliminadas o reemplazadas tras confirmar la transacción
+      photoIdsToDelete.forEach(revokePhotoCacheEntry);
+      replacedPhotoIds.forEach(revokePhotoCacheEntry);
+
       if (hierroFinal) {
-        await DB.setConfigValue('ultimo_hierro', hierroFinal);
+        state.ultimoHierro = hierroFinal;
+        try {
+          await DB.setConfigValue('ultimo_hierro', hierroFinal);
+        } catch (_cfgErr) { /* noop: no revertir animal ya guardado */ }
       }
 
-      const wasEditing = Boolean(state.editingAnimalId);
       resetPendingPhotoSlots();
       state.editingAnimalId = null;
       state.formDraft = null;
       state.duplicateConfirmedChapeta = '';
       state.duplicateWarningAnimal = null;
+      state.formError = '';
 
-      await reloadFromDB();
+      upsertAnimalInMemory(savedAnimal);
       setSelectedAnimalId(savedAnimal.id, state.fichaReturnView || 'hato-lista');
-      await loadFichaPhotos(savedAnimal.id);
+      await refreshAnimalPhotosInMemory(savedAnimal.id);
       await host.refreshStats();
 
-      state.fichaPhotosAnimalId = savedAnimal.id;
       host.navigateToView('hato-ficha');
       host.showToast(wasEditing ? `Ficha #${savedAnimal.chapeta} actualizada.` : `Animal #${savedAnimal.chapeta} guardado.`);
     } catch (err) {
+      const isQuota = err && (err.name === 'QuotaExceededError' || err.code === 'QUOTA_EXCEEDED' || /quota/i.test(err.message || ''));
+      const userMsg = isQuota
+        ? 'No hay espacio suficiente en el teléfono para guardar el animal con sus fotos. No se guardó nada a medias; libere espacio o reduzca las fotos e intente nuevamente.'
+        : (err && err.message ? err.message : 'No se pudo guardar el registro. No se guardaron cambios parciales.');
+      state.formError = userMsg;
       host.reportError(err, 'Error guardando animal');
-      state.formError = err && err.message ? err.message : 'No se pudo guardar el registro.';
-      if (saveBtn) saveBtn.disabled = false;
+      state.isSavingAnimal = false;
+      host.rerenderCurrentView(false);
+      const errBanner = document.querySelector('#form-animal .status-banner--error');
+      if (errBanner && typeof errBanner.scrollIntoView === 'function') {
+        errBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      host.showToast(isQuota ? 'Espacio insuficiente en el teléfono.' : 'No se pudo guardar el animal.');
+    } finally {
+      state.isSavingAnimal = false;
+      setAnimalSaveButtonsDisabled(false);
     }
   }
 
@@ -2801,7 +3106,27 @@
       }
 
       if (e.target.closest('#btn-hato-load-more')) {
-        state.visibleLimit += LIST_PAGE_SIZE;
+        appendNextListPage();
+        return;
+      }
+
+      const clearChipBtn = e.target.closest('[data-clear-filter]');
+      if (clearChipBtn) {
+        const filterKey = clearChipBtn.getAttribute('data-clear-filter');
+        if (filterKey === 'categoria') {
+          state.filterCategoria = 'Todas';
+          const catEl = document.getElementById('select-filter-cat');
+          if (catEl) catEl.value = 'Todas';
+        } else if (filterKey === 'lote') {
+          state.filterLote = 'Todos';
+          const loteEl = document.getElementById('select-filter-lote');
+          if (loteEl) loteEl.value = 'Todos';
+        } else if (filterKey === 'inactive') {
+          state.showInactive = false;
+          const inactiveEl = document.getElementById('toggle-show-inactive');
+          if (inactiveEl) inactiveEl.checked = false;
+        }
+        state.visibleLimit = LIST_PAGE_SIZE;
         updateListResultsInPlace();
         return;
       }
@@ -2905,17 +3230,6 @@
       });
     }
 
-    outlet.querySelectorAll('input[data-photo-slot]').forEach((input) => {
-      input.addEventListener('change', () => {
-        const slotNum = Number(input.getAttribute('data-photo-slot'));
-        const file = input.files && input.files[0] ? input.files[0] : null;
-        if (file && slotNum >= 1 && slotNum <= 3) {
-          handlePhotoSelected(slotNum, file);
-        }
-        input.value = '';
-      });
-    });
-
     setOutletHandlers(outlet, (e) => {
       const sexBtn = e.target.closest('[data-select-sex]');
       if (sexBtn) {
@@ -2944,7 +3258,6 @@
 
       const removeBtn = e.target.closest('[data-remove-slot]');
       if (removeBtn) {
-        syncDraftFromFormDOM();
         const slotNum = Number(removeBtn.getAttribute('data-remove-slot'));
         const prev = state.pendingPhotoSlots[slotNum];
         revokePendingSlotPreview(prev);
@@ -2953,7 +3266,10 @@
         } else {
           state.pendingPhotoSlots[slotNum] = null;
         }
-        host.rerenderCurrentView(false);
+        if (!updatePhotoSlotDOM(slotNum)) {
+          syncDraftFromFormDOM();
+          host.rerenderCurrentView(false);
+        }
         return;
       }
 
@@ -2964,10 +3280,11 @@
         let startIdx = 0;
         [1, 2, 3].forEach((n) => {
           const s = state.pendingPhotoSlots[n];
-          if (s && s.status !== 'removed' && s.previewUrl) {
+          const url = getSlotPreviewUrl(s);
+          if (s && s.status !== 'removed' && url) {
             if (n === slotNum) startIdx = items.length;
             items.push({
-              url: s.previewUrl,
+              url,
               label: `Vista previa · Foto ${n}`,
               size_bytes: s.size_bytes,
               mime: s.mime
@@ -2979,6 +3296,7 @@
       }
 
       if (e.target.closest('#btn-confirm-dup-save')) {
+        if (state.isSavingAnimal) return;
         syncDraftFromFormDOM();
         state.duplicateConfirmedChapeta = state.formDraft.chapeta;
         handleSaveAnimalForm(new Event('submit', { cancelable: true }));
@@ -3005,7 +3323,16 @@
           host.navigateToView('hato-lista');
         }
       }
-    }, null);
+    }, (e) => {
+      const input = e.target.closest('input[data-photo-slot]');
+      if (!input) return;
+      const slotNum = Number(input.getAttribute('data-photo-slot'));
+      const file = input.files && input.files[0] ? input.files[0] : null;
+      input.value = '';
+      if (file && slotNum >= 1 && slotNum <= 3) {
+        handlePhotoSelected(slotNum, file);
+      }
+    });
   }
 
   function bindFichaEvents(outlet) {
@@ -3019,10 +3346,10 @@
         try {
           const clean = Object.assign({}, animal, { lote: sel.value.trim(), deleted: false });
           delete clean._searchText;
-          await DB.put('animales', clean);
-          await reloadFromDB();
+          const saved = await DB.put('animales', clean);
+          upsertAnimalInMemory(saved);
           state.fichaInlinePanel = null;
-          state.fichaNotice = clean.lote ? `Lote actualizado a "${clean.lote}".` : 'Animal dejado sin lote asignado.';
+          state.fichaNotice = saved.lote ? `Lote actualizado a "${saved.lote}".` : 'Animal dejado sin lote asignado.';
           host.rerenderCurrentView(false);
           host.showToast('Lote actualizado.');
         } catch (err) {
@@ -3048,6 +3375,19 @@
       if (e.target.closest('[data-action="edit-ficha"]')) {
         const ok = await prepareEditMode(state.selectedAnimalId);
         if (ok) host.navigateToView('hato-nuevo', { keepEditing: true });
+        return;
+      }
+
+      if (e.target.closest('[data-action="retry-ficha-photos"]')) {
+        const targetId = state.selectedAnimalId;
+        if (!targetId || state.fichaPhotosLoading) return;
+        state.fichaPhotosLoaded = false;
+        state.fichaPhotosError = false;
+        state.fichaPhotosErrorMsg = '';
+        await loadFichaPhotos(targetId);
+        if (state.selectedAnimalId === targetId) {
+          host.rerenderCurrentView(false);
+        }
         return;
       }
 
@@ -3103,7 +3443,7 @@
         const idx = Number(lbBtn.getAttribute('data-open-lightbox')) || 0;
         const animalId = state.selectedAnimalId;
         const animal = state.animalsById.get(animalId);
-        if (animalId && state.fichaPhotosAnimalId !== animalId) {
+        if (animalId && !state.fichaPhotosError && (!state.fichaPhotosLoaded || state.fichaPhotosAnimalId !== animalId)) {
           await loadFichaPhotos(animalId);
         }
         const photos = state.fichaPhotosAnimalId === animalId ? state.fichaPhotos : [];
@@ -3294,7 +3634,7 @@
         try {
           const updated = state.lotes.concat([newName]);
           await DB.setConfigValue('lotes', updated);
-          await reloadFromDB();
+          await reloadFromDB({ includePhotos: false });
           await host.refreshStats();
           state.lotesNewPanelOpen = false;
           state.lotesNotice = `Lote "${newName}" creado.`;
@@ -3350,7 +3690,7 @@
 
           if (state.filterLote === oldName) state.filterLote = newName;
           state.renamingLote = null;
-          await reloadFromDB();
+          await reloadFromDB({ includePhotos: false });
           await host.refreshStats();
           state.lotesNotice = `Lote "${oldName}" renombrado a "${newName}" (${affectedAnimals.length} animal(es) actualizado(s)).`;
           host.rerenderCurrentView(false);
@@ -3444,7 +3784,7 @@
         if (name && !state.lotes.includes(name)) {
           try {
             await DB.setConfigValue('lotes', state.lotes.concat([name]));
-            await reloadFromDB();
+            await reloadFromDB({ includePhotos: false });
             await host.refreshStats();
             state.lotesNotice = `Lote "${name}" agregado a la lista.`;
             host.rerenderCurrentView(false);
@@ -3468,7 +3808,7 @@
           const next = state.lotes.filter((l) => l !== name);
           await DB.setConfigValue('lotes', next);
           if (state.filterLote === name) state.filterLote = 'Todos';
-          await reloadFromDB();
+          await reloadFromDB({ includePhotos: false });
           await host.refreshStats();
           state.lotesNotice = `Lote vacío "${name}" eliminado.`;
           host.rerenderCurrentView(false);
@@ -3513,7 +3853,7 @@
         try {
           await DB.putMany('animales', updates);
           state.bulkSelectedIds.clear();
-          await reloadFromDB();
+          await reloadFromDB({ includePhotos: false });
           await host.refreshStats();
           const destLabel = dest || 'Sin lote asignado';
           state.lotesNotice = `${updates.length} animal(es) movido(s) a "${destLabel}".`;
@@ -3560,15 +3900,25 @@
     activeOutletChange = typeof onChange === 'function' ? onChange : null;
   }
 
-  function clearOutletHandlers() {
+  function resetOutletListeners() {
     activeOutletClick = null;
     activeOutletChange = null;
     disconnectListObserver();
   }
 
+  function clearOutletHandlers() {
+    resetOutletListeners();
+    clearPhotoUrlCache();
+    state.fichaPhotos = [];
+    state.fichaPhotosAnimalId = null;
+    state.fichaPhotosLoaded = false;
+    state.fichaPhotosError = false;
+    state.fichaPhotosErrorMsg = '';
+  }
+
   function bindViewEvents(viewId, outlet) {
     if (!outlet) return;
-    clearOutletHandlers();
+    resetOutletListeners();
     if (viewId === 'hato-lista') {
       bindListaEvents(outlet);
     } else if (viewId === 'hato-nuevo') {

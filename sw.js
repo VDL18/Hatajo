@@ -1,11 +1,11 @@
 /**
- * Control Ganadero — Service Worker Offline-First
+ * Hatajo (Control Ganadero) — Service Worker Offline-First
  * Estrategia: Cache-First para archivos estáticos locales + limpieza automática de versiones previas.
  * Rutas estrictamente relativas compatibles con subruta GitHub Pages (./).
  */
 'use strict';
 
-const CACHE_VERSION = 'control-ganadero-static-v2.6.2';
+const CACHE_VERSION = 'control-ganadero-static-v2.7.0';
 
 const STATIC_ASSETS = [
   './',

@@ -1140,6 +1140,195 @@
     });
   }
 
+  /**
+   * Obtiene un Map(animal_id -> foto principal activa con menor "orden")
+   * recorriendo el store "fotos" con cursor para no retener todas las imágenes en memoria.
+   */
+  async function getPrimaryPhotosMap() {
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('fotos', 'readonly');
+      const store = tx.objectStore('fotos');
+      const primaryMap = new Map();
+      const cursorReq = store.openCursor();
+
+      cursorReq.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (!cursor) {
+          return;
+        }
+        const photo = cursor.value;
+        if (photo && photo.deleted !== true && photo.animal_id && photo.id) {
+          const existing = primaryMap.get(photo.animal_id);
+          const ord = Number(photo.orden) || 99;
+          const existingOrd = existing ? (Number(existing.orden) || 99) : Infinity;
+          if (!existing || ord < existingOrd) {
+            primaryMap.set(photo.animal_id, photo);
+          }
+        }
+        cursor.continue();
+      };
+
+      tx.oncomplete = () => {
+        resolve(primaryMap);
+      };
+
+      tx.onerror = () => {
+        reject(new Error(`Error leyendo fotos principales: ${tx.error ? tx.error.message : 'transacción fallida'}`));
+      };
+
+      tx.onabort = () => {
+        reject(new Error(`Lectura de fotos principales abortada: ${tx.error ? tx.error.message : 'abortada'}`));
+      };
+    });
+  }
+
+  /**
+   * Guarda un animal y actualiza/elimina sus fotografías en UNA SOLA transacción
+   * readwrite sobre ['animales', 'fotos']. No ejecutar awaits externos dentro.
+   * Si ocurre un error (p. ej. QuotaExceededError), la transacción se revierte completa.
+   */
+  async function saveAnimalWithPhotos(animalRecord, photosToPut = [], photoIdsToDelete = []) {
+    if (!isPlainObject(animalRecord)) {
+      throw new Error('El registro del animal debe ser un objeto válido.');
+    }
+    if (!Array.isArray(photosToPut)) {
+      throw new Error('La lista de fotos a guardar debe ser un array.');
+    }
+    if (!Array.isArray(photoIdsToDelete)) {
+      throw new Error('La lista de fotos a eliminar debe ser un array.');
+    }
+
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+    const animalId = (typeof animalRecord.id === 'string' && animalRecord.id.trim() !== '')
+      ? animalRecord.id.trim()
+      : generateUUIDv4();
+
+    const normalizedDeletes = photoIdsToDelete
+      .filter((id) => typeof id === 'string' && id.trim() !== '')
+      .map((id) => id.trim());
+
+    const normalizedPuts = photosToPut.map((photoData, idx) => {
+      if (!isPlainObject(photoData)) {
+        throw new Error(`La foto en posición ${idx + 1} no es un objeto válido.`);
+      }
+      const photoId = (typeof photoData.id === 'string' && photoData.id.trim() !== '')
+        ? photoData.id.trim()
+        : generateUUIDv4();
+      return { photoId, photoData };
+    });
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['animales', 'fotos'], 'readwrite');
+      const animalesStore = tx.objectStore('animales');
+      const fotosStore = tx.objectStore('fotos');
+      let savedAnimal = null;
+      const savedPhotos = new Array(normalizedPuts.length);
+      let lastError = null;
+      let rejected = false;
+
+      const rejectOnce = (err) => {
+        if (rejected) return;
+        rejected = true;
+        reject(err);
+      };
+
+      const buildTxError = (fallbackMsg) => {
+        const rawErr = lastError || tx.error;
+        const errName = rawErr && rawErr.name ? rawErr.name : '';
+        const errMsg = rawErr && rawErr.message ? rawErr.message : '';
+        const isQuota = errName === 'QuotaExceededError' || /quota/i.test(errMsg);
+
+        if (isQuota) {
+          const quotaErr = new Error(
+            'No hay espacio suficiente en el teléfono para guardar el animal con sus fotos. No se guardó nada a medias; libere espacio o reduzca la cantidad de fotos e intente nuevamente.'
+          );
+          quotaErr.name = 'QuotaExceededError';
+          quotaErr.code = 'QUOTA_EXCEEDED';
+          return quotaErr;
+        }
+        return new Error(`${fallbackMsg}${errMsg ? `: ${errMsg}` : ''}`);
+      };
+
+      try {
+        const getAnimalReq = animalesStore.get(animalId);
+        getAnimalReq.onsuccess = () => {
+          const existing = getAnimalReq.result || null;
+          const createdAt = (existing && isValidISODate(existing.created_at))
+            ? existing.created_at
+            : (isValidISODate(animalRecord.created_at) ? animalRecord.created_at : nowISO);
+          const deleted = typeof animalRecord.deleted === 'boolean'
+            ? animalRecord.deleted
+            : (existing && typeof existing.deleted === 'boolean' ? existing.deleted : false);
+
+          savedAnimal = Object.assign({}, existing || {}, animalRecord, {
+            id: animalId,
+            created_at: createdAt,
+            updated_at: nowISO,
+            deleted
+          });
+
+          animalesStore.put(savedAnimal);
+        };
+
+        normalizedDeletes.forEach((delId) => {
+          fotosStore.delete(delId);
+        });
+
+        normalizedPuts.forEach(({ photoId, photoData }, idx) => {
+          const getPhotoReq = fotosStore.get(photoId);
+          getPhotoReq.onsuccess = () => {
+            const existingPhoto = getPhotoReq.result || null;
+            const createdAt = (existingPhoto && isValidISODate(existingPhoto.created_at))
+              ? existingPhoto.created_at
+              : (isValidISODate(photoData.created_at) ? photoData.created_at : nowISO);
+
+            const savedPhoto = Object.assign({}, existingPhoto || {}, photoData, {
+              id: photoId,
+              animal_id: animalId,
+              created_at: createdAt,
+              updated_at: nowISO,
+              deleted: false
+            });
+
+            savedPhotos[idx] = savedPhoto;
+            fotosStore.put(savedPhoto);
+          };
+        });
+      } catch (err) {
+        lastError = err;
+        try {
+          tx.abort();
+        } catch (_abortErr) { /* noop */ }
+        rejectOnce(buildTxError('No se pudo guardar el animal y sus fotos; la operación fue revertida'));
+        return;
+      }
+
+      tx.onerror = (event) => {
+        if (event && event.target && event.target.error) {
+          lastError = event.target.error;
+        } else if (tx.error) {
+          lastError = tx.error;
+        }
+      };
+
+      tx.onabort = () => {
+        rejectOnce(
+          buildTxError('No se pudo guardar el animal con sus fotos y todos los cambios fueron revertidos')
+        );
+      };
+
+      tx.oncomplete = () => {
+        resolve({
+          animal: savedAnimal,
+          photos: savedPhotos.filter(Boolean)
+        });
+      };
+    });
+  }
+
   global.CG_DB = Object.freeze({
     DB_NAME,
     DB_VERSION,
@@ -1156,6 +1345,8 @@
     putMany,
     softDelete,
     deletePhoto,
+    getPrimaryPhotosMap,
+    saveAnimalWithPhotos,
     getConfigValue,
     setConfigValue,
     getDatabaseStats,
