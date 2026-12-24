@@ -285,8 +285,7 @@
     lastMergeSummary: null,
     lastMergeError: '',
     lastExportNotice: '',
-    lastFincaNotice: '',
-    selectedAgendaDate: ''
+    lastFincaNotice: ''
   };
 
   let toastTimer = null;
@@ -970,143 +969,83 @@
   }
 
   /* ========================================================================
-     Portada "Inicio" Renovada (Fase 2.6 — Datos Reales del Hato + Dona SVG)
+     Portada "Inicio" — Cabecera compacta + Barras Horizontales de Proporción
      ======================================================================== */
 
-  function toLocalISODate(dateObj) {
-    const y = dateObj.getFullYear();
-    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+  function formatTodayBadgeLabel() {
+    const dayText = new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
+    return `Hoy · ${dayText}`;
   }
 
-  function getCurrentWeekDays() {
-    const now = new Date();
-    const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const todayISO = toLocalISODate(todayMid);
-    const startOfWeek = new Date(todayMid);
-    startOfWeek.setDate(todayMid.getDate() - todayMid.getDay()); // Domingo = 0
-
-    const letters = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
-    const days = [];
-    for (let i = 0; i < 7; i += 1) {
-      const dt = new Date(startOfWeek);
-      dt.setDate(startOfWeek.getDate() + i);
-      const iso = toLocalISODate(dt);
-      days.push({
-        iso,
-        letter: letters[i],
-        dayNum: dt.getDate(),
-        dateObj: dt,
-        isToday: iso === todayISO,
-        hasEvents: false
-      });
-    }
-
-    const rawMonth = todayMid.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
-    const monthLabel = rawMonth ? rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1) : rawMonth;
-    return { todayISO, monthLabel, days };
-  }
-
-  function formatAgendaDateLabel(isoDate, todayISO) {
-    if (!isoDate || isoDate === todayISO) {
-      const parts = (todayISO || toLocalISODate(new Date())).split('-').map(Number);
-      const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-      const dayText = dt.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
-      return `Hoy · ${dayText}`;
-    }
-    const parts = isoDate.split('-').map(Number);
-    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-    if (Number.isNaN(dt.getTime())) return isoDate;
-    return dt.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
-  }
-
-  function renderInicioWeekHero() {
-    const { todayISO, monthLabel, days } = getCurrentWeekDays();
-    const selectedISO = state.selectedAgendaDate && days.some((d) => d.iso === state.selectedAgendaDate)
-      ? state.selectedAgendaDate
-      : todayISO;
-    state.selectedAgendaDate = selectedISO;
-
-    const cellsHTML = days.map((day) => {
-      const isSelected = day.iso === selectedISO;
-      const cls = [
-        'week-day',
-        day.isToday ? 'is-today' : '',
-        isSelected ? 'is-selected' : '',
-        day.hasEvents ? 'has-events' : ''
-      ].filter(Boolean).join(' ');
-      const fullLabel = day.dateObj.toLocaleDateString('es-CO', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long'
-      });
+  function buildHerdBarsHTML(byCategory, totalActive) {
+    if (!totalActive || totalActive <= 0) {
       return `
-        <button
-          type="button"
-          class="${cls}"
-          data-week-date="${escapeHTML(day.iso)}"
-          aria-pressed="${isSelected ? 'true' : 'false'}"
-          aria-label="${escapeHTML(fullLabel)}${day.isToday ? ' (hoy)' : ''}"
-        >
-          <span class="week-day__letter" aria-hidden="true">${day.letter}</span>
-          <span class="week-day__num">${day.dayNum}</span>
-          <span class="week-day__dot" aria-hidden="true"></span>
+        <div class="herd-bars-empty">
+          <div class="herd-bars-empty__visual" aria-hidden="true">
+            <span class="herd-bars-empty__bar" style="width: 82%;"></span>
+            <span class="herd-bars-empty__bar" style="width: 56%;"></span>
+            <span class="herd-bars-empty__bar" style="width: 34%;"></span>
+          </div>
+          <h3 class="herd-bars-empty__title">Aún no hay animales activos</h3>
+          <p class="herd-bars-empty__desc">Registre su primer bovino para ver la proporción real de su hato por categoría.</p>
+          <button type="button" class="btn btn--primary btn--sm" data-action="inicio-new-animal">+ Registrar primer animal</button>
+        </div>
+      `;
+    }
+
+    const sortedCategories = (Array.isArray(byCategory) ? byCategory : [])
+      .map((cat, index) => ({ cat, index }))
+      .sort((a, b) => {
+        const aHas = a.cat.count > 0 ? 1 : 0;
+        const bHas = b.cat.count > 0 ? 1 : 0;
+        if (aHas !== bHas) return bHas - aHas;
+        if (aHas === 1 && b.cat.count !== a.cat.count) {
+          return b.cat.count - a.cat.count;
+        }
+        return a.index - b.index;
+      })
+      .map((entry) => entry.cat);
+
+    const rowsHTML = sortedCategories.map((cat) => {
+      const count = Number(cat.count) || 0;
+      const isActive = count > 0;
+      const rawPct = isActive ? (count / totalActive) * 100 : 0;
+      const roundedPct = isActive ? Math.round(rawPct) : 0;
+      const pctText = !isActive ? '' : (roundedPct === 0 ? '<1%' : `${roundedPct}%`);
+      const barWidth = isActive ? Math.min(100, rawPct).toFixed(2) : '0';
+      const countUnit = count === 1 ? 'animal' : 'animales';
+      const targetCat = cat.key === 'Otras' ? 'Todas' : cat.key;
+      const rowCls = isActive ? 'herd-bar-row' : 'herd-bar-row herd-bar-row--empty';
+      const attrs = isActive
+        ? ` data-goto-cat="${escapeHTML(targetCat)}" aria-label="${escapeHTML(cat.label)}: ${count} ${countUnit} (${pctText}). Tocar para filtrar en Hato"`
+        : ` disabled aria-label="${escapeHTML(cat.label)}: 0 animales"`;
+      const statsHTML = isActive
+        ? `<span class="herd-bar-row__count">${count} ${countUnit}</span><span class="herd-bar-row__pct">(${pctText})</span><span class="herd-bar-row__chev" aria-hidden="true"></span>`
+        : `<span class="herd-bar-row__zero">0</span>`;
+      const fillCls = isActive ? 'herd-bar-fill herd-bar-fill--active' : 'herd-bar-fill';
+
+      return `
+        <button type="button" class="${rowCls}"${attrs}>
+          <span class="herd-bar-row__top">
+            <span class="herd-bar-row__label">
+              <span class="herd-bar-row__dot" style="background-color: var(${escapeHTML(cat.colorVar)});" aria-hidden="true"></span>
+              <span class="herd-bar-row__name">${escapeHTML(cat.label)}</span>
+            </span>
+            <span class="herd-bar-row__stats">${statsHTML}</span>
+          </span>
+          <span class="herd-bar-track" aria-hidden="true">
+            <span class="${fillCls}" style="width: ${barWidth}%; background-color: var(${escapeHTML(cat.colorVar)});"></span>
+          </span>
         </button>
       `;
     }).join('');
 
+    const totalUnit = totalActive === 1 ? 'animal activo' : 'animales activos';
     return `
-      <section class="inicio-week-hero" aria-label="Semana actual">
-        <div class="inicio-week-hero__inner">
-          <p class="inicio-week-hero__month">${escapeHTML(monthLabel)}</p>
-          <div class="week-strip">${cellsHTML}</div>
-        </div>
-      </section>
-    `;
-  }
-
-  function buildDonutSVG(byCategory, totalActive) {
-    const r = 66;
-    const cx = 90;
-    const cy = 90;
-    const circumference = 2 * Math.PI * r;
-    const nonZero = byCategory.filter((c) => c.count > 0);
-    const gap = nonZero.length > 1 ? 2.5 : 0;
-
-    let offset = 0;
-    const arcsHTML = nonZero.map((cat) => {
-      const rawLen = (cat.count / totalActive) * circumference;
-      const drawLen = Math.max(2, rawLen - gap);
-      const seg = `
-        <circle
-          cx="${cx}"
-          cy="${cy}"
-          r="${r}"
-          fill="none"
-          stroke="var(${cat.colorVar})"
-          stroke-width="22"
-          stroke-dasharray="${drawLen.toFixed(2)} ${circumference.toFixed(2)}"
-          stroke-dashoffset="${(-offset).toFixed(2)}"
-          stroke-linecap="butt"
-          transform="rotate(-90 ${cx} ${cy})"
-        ><title>${escapeHTML(cat.label)}: ${cat.count}</title></circle>
-      `;
-      offset += rawLen;
-      return seg;
-    }).join('');
-
-    return `
-      <div class="donut-svg-wrap">
-        <svg class="donut-svg" viewBox="0 0 180 180" role="img" aria-label="Distribución de ${totalActive} animales activos por categoría">
-          <circle class="donut-svg__track" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke-width="22"/>
-          ${arcsHTML}
-        </svg>
-        <div class="donut-center" aria-hidden="true">
-          <span class="donut-center__num">${totalActive}</span>
-          <span class="donut-center__label">${totalActive === 1 ? 'activo' : 'activos'}</span>
-        </div>
+      <div class="herd-bars-list" role="group" aria-label="Proporción de animales activos por categoría">
+        ${rowsHTML}
       </div>
+      <p class="herd-bars__footer">Total: <strong>${totalActive}</strong> ${totalUnit}</p>
     `;
   }
 
@@ -1117,39 +1056,10 @@
 
     const fincaDisplay = state.fincaNombre.trim() || 'Mi finca ganadera';
     const hasFincaName = Boolean(state.fincaNombre.trim());
-    const { todayISO } = getCurrentWeekDays();
-    const selectedISO = state.selectedAgendaDate || todayISO;
-    const agendaDateLabel = formatAgendaDateLabel(selectedISO, todayISO);
-    const isTodaySelected = selectedISO === todayISO;
-
-    const donutBlockHTML = summary.totalActive > 0
-      ? `
-        <div class="donut-layout">
-          ${buildDonutSVG(summary.byCategory, summary.totalActive)}
-          <div class="donut-legend">
-            ${summary.byCategory.map((cat) => {
-              const disabledAttr = cat.count === 0 ? ' disabled' : '';
-              return `
-                <button type="button" class="donut-legend__item" data-goto-cat="${escapeHTML(cat.key)}"${disabledAttr}>
-                  <span class="donut-legend__left">
-                    <span class="donut-legend__swatch" style="background-color: var(${cat.colorVar});" aria-hidden="true"></span>
-                    <span class="donut-legend__name">${escapeHTML(cat.label)}</span>
-                  </span>
-                  <span class="donut-legend__val">${cat.count}</span>
-                </button>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `
-      : `
-        <div class="donut-empty">
-          <div class="donut-empty__ring" aria-hidden="true">0</div>
-          <h3 class="donut-empty__title">Aún no hay animales activos</h3>
-          <p class="donut-empty__desc">Registre su primer bovino para ver la distribución real de su hato por categoría.</p>
-          <button type="button" class="btn btn--primary btn--sm" data-action="inicio-new-animal">+ Registrar primer animal</button>
-        </div>
-      `;
+    const agendaDateLabel = formatTodayBadgeLabel();
+    const barsSubtitle = summary.totalActive > 0
+      ? 'Distribución del hato activo · Toque una barra para filtrar.'
+      : 'Distribución actual del hato activo por categoría.';
 
     return `
       <article class="field-card farm-summary-card">
@@ -1181,20 +1091,20 @@
         ` : ''}
       </article>
 
-      <article class="field-card donut-card">
-        <div class="field-card__header" style="margin-bottom: 6px;">
+      <article class="field-card herd-bars-card">
+        <div class="field-card__header" style="margin-bottom: 4px;">
           <div>
             <h2 class="field-card__title">Inventario de animales</h2>
-            <p class="field-card__subtitle">Distribución actual del hato activo por categoría.</p>
+            <p class="field-card__subtitle">${barsSubtitle}</p>
           </div>
         </div>
-        ${donutBlockHTML}
+        ${buildHerdBarsHTML(summary.byCategory, summary.totalActive)}
       </article>
 
       <article class="field-card agenda-card">
         <div class="field-card__header" style="margin-bottom: 10px;">
           <div>
-            <h2 class="field-card__title">${isTodaySelected ? 'Agenda y alertas de hoy' : 'Agenda del día'}</h2>
+            <h2 class="field-card__title">Agenda y alertas de hoy</h2>
           </div>
           <span class="agenda-date-pill">${escapeHTML(agendaDateLabel)}</span>
         </div>
@@ -1444,7 +1354,6 @@
 
   function renderCurrentView(scrollToTop = true) {
     const outlet = document.getElementById('view-outlet');
-    const heroSlot = document.getElementById('view-hero-slot');
     const statusStrip = document.getElementById('status-strip');
     const mainContainer = document.getElementById('app-main');
     const subnavStrip = document.getElementById('module-subnav');
@@ -1454,18 +1363,8 @@
     const isInicioDashboard = state.currentView === 'inicio-alertas';
     const isFichaView = state.currentView === 'hato-ficha';
 
-    if (heroSlot) {
-      if (isInicioDashboard) {
-        heroSlot.innerHTML = renderInicioWeekHero();
-        heroSlot.hidden = false;
-      } else {
-        heroSlot.innerHTML = '';
-        heroSlot.hidden = true;
-      }
-    }
-
     if (statusStrip) {
-      statusStrip.classList.toggle('status-strip--continuous', isInicioDashboard);
+      statusStrip.classList.toggle('status-strip--inicio', isInicioDashboard);
     }
 
     if (mainContainer) {
@@ -1569,7 +1468,6 @@
     const closeBtn = document.getElementById('btn-close-drawer');
     const backdrop = document.getElementById('drawer-backdrop');
     const quickSearchBtn = document.getElementById('btn-quick-search');
-    const heroSlot = document.getElementById('view-hero-slot');
 
     if (openBtn) {
       openBtn.addEventListener('click', openDrawer);
@@ -1594,17 +1492,6 @@
             searchInput.focus();
           }
         }, 40);
-      });
-    }
-
-    if (heroSlot) {
-      heroSlot.addEventListener('click', (event) => {
-        const dayBtn = event.target.closest('[data-week-date]');
-        if (!dayBtn) return;
-        const iso = dayBtn.getAttribute('data-week-date');
-        if (!iso) return;
-        state.selectedAgendaDate = iso;
-        renderCurrentView(false);
       });
     }
 
