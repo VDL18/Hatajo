@@ -1603,7 +1603,7 @@
           if (rawCC !== '' && rawCC !== null && typeof rawCC !== 'undefined') {
             const parsedCC = Number(rawCC);
             if (Number.isFinite(parsedCC)) {
-              condicionCorporal = Math.round(parsedCC * 10) / 10;
+              condicionCorporal = Math.round(parsedCC * 100) / 100;
             }
           }
 

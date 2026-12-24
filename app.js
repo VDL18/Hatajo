@@ -2368,11 +2368,13 @@
 
       // Paso D: Historial normal
       const pushedOverlaysCount = overlayStack.reduce((acc, item) => acc + (item.historyPushed ? 1 : 0), 0);
-      if (pushedOverlaysCount > 1) {
+      const minRemainingOverlays = options.unwindOverlays ? 0 : 1;
+      if (pushedOverlaysCount > minRemainingOverlays) {
         closeAllOverlaysSilently();
-        unwindOverlayHistoryAndRun(pushedOverlaysCount - 1, () => {
+        unwindOverlayHistoryAndRun(pushedOverlaysCount - minRemainingOverlays, () => {
           navigateToView(viewId, Object.assign({}, options, {
             replace: true,
+            unwindOverlays: false,
             skipDirtyCheck: true,
             params: nextParams
           }));

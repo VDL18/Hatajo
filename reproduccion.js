@@ -68,7 +68,10 @@
 
   const GENERIC_IDENTITY_TOKENS = new Set([
     'toro', 'pajilla', 'pajillas', 'semen', 'fiv', 'ia', 'iatf',
-    'de', 'del', 'la', 'las', 'el', 'los', 'un', 'una', 'sin', 'nr', 'na'
+    'de', 'del', 'la', 'las', 'el', 'los', 'un', 'una', 'con', 'por', 'sin', 'nr', 'na',
+    'brahman', 'cebu', 'gyr', 'girolando', 'holstein', 'angus', 'brangus', 'nelore',
+    'pardo', 'suizo', 'jersey', 'senepol', 'simmental', 'comercial', 'cruce',
+    'rojo', 'blanco', 'negro', 'pinto', 'don', 'san', 'rey'
   ]);
 
   const REPRO_PANEL_OVERLAY_TYPE = 'repro-panel';
@@ -114,7 +117,6 @@
 
     // Formulario inline / modal activo
     activePanel: null, // null | 'celo-form' | 'ia-form' | 'repaso-form' | 'cerrar-repaso' | 'diag-form' | 'parto-aborto-form' | 'config-form'
-    activePanelOverlayPushed: false,
     quickReturnAnimalId: null,
     quickActionPending: false,
     closingRepasoId: null,
@@ -133,6 +135,7 @@
   let palpSearchTimer = null;
   let boundMainRoot = null;
   let currentOutlet = null;
+  let hasHostRouter = false;
 
   /* ========================================================================
      Utilidades Puras (Fechas Locales y Normalización de Texto)
@@ -458,13 +461,36 @@
     const totalIAs = events.filter((e) => e.tipo === TIPOS.IA).length;
     const serviciosEnCiclo = cycleIAs.length;
 
+    // IA de referencia válida para la preñez actual (sin celo, diagnóstico vacío, parto ni aborto intermedio)
+    let iaRefPrenada = null;
+    if (isPrenada && lastPosDiagIdx > 0) {
+      let refIaIdx = -1;
+      for (let i = lastPosDiagIdx - 1; i >= 0; i -= 1) {
+        if (events[i].tipo === TIPOS.IA) {
+          refIaIdx = i;
+          break;
+        }
+      }
+      if (refIaIdx >= 0) {
+        const closedBetween = events.slice(refIaIdx + 1, lastPosDiagIdx).some((between) => (
+          between.tipo === TIPOS.CELO ||
+          isDiagVacio(between) ||
+          between.tipo === TIPOS.PARTO ||
+          between.tipo === TIPOS.ABORTO
+        ));
+        if (!closedBetween) {
+          iaRefPrenada = events[refIaIdx];
+        }
+      }
+    }
+
     let diasDesdeServicio = null;
     if (estado === 'servida' && ultimaIaActiva) {
       diasDesdeServicio = diffCalendarDays(ultimaIaActiva.fecha, today);
     } else if (estado === 'en_repaso' && latestActiveRepaso) {
       diasDesdeServicio = diffCalendarDays(latestActiveRepaso.fecha, today);
-    } else if (estado === 'prenada' && cycleIAs.length > 0) {
-      diasDesdeServicio = diffCalendarDays(cycleIAs[cycleIAs.length - 1].fecha, today);
+    } else if (estado === 'prenada' && iaRefPrenada) {
+      diasDesdeServicio = diffCalendarDays(iaRefPrenada.fecha, today);
     }
 
     // Ventana AM/PM para celo abierto
@@ -554,8 +580,8 @@
       if (activeDiag.dias_gestacion && Number.isFinite(Number(activeDiag.dias_gestacion))) {
         const rem = cfg.dias_gestacion_default - Math.trunc(Number(activeDiag.dias_gestacion));
         fppEstimada = addCalendarDays(activeDiag.fecha, rem);
-      } else if (cycleIAs.length > 0) {
-        fppEstimada = addCalendarDays(cycleIAs[cycleIAs.length - 1].fecha, cfg.dias_gestacion_default);
+      } else if (iaRefPrenada) {
+        fppEstimada = addCalendarDays(iaRefPrenada.fecha, cfg.dias_gestacion_default);
       }
     }
 
@@ -603,6 +629,17 @@
       ));
   }
 
+  function extractNonGenericCodeTokens(normalizedStr) {
+    if (!normalizedStr) return [];
+    return normalizedStr
+      .split(' ')
+      .filter((tok) => (
+        tok &&
+        !GENERIC_IDENTITY_TOKENS.has(tok) &&
+        (/\d/.test(tok) || tok.length >= 2)
+      ));
+  }
+
   function hasWholePhrase(haystackNorm, needleNorm) {
     if (!haystackNorm || !needleNorm) return false;
     return (` ${haystackNorm} `).includes(` ${needleNorm} `);
@@ -613,19 +650,24 @@
     const bNorm = normalizeIdentityToken(valB);
     if (!aNorm || !bNorm) return false;
 
-    if (aNorm === bNorm) return true;
-
-    const aCompact = aNorm.replace(/\s+/g, '');
-    const bCompact = bNorm.replace(/\s+/g, '');
-    if (aCompact.length >= 2 && aCompact === bCompact) return true;
-
     if (kind === 'code') {
-      // Para códigos/chapetas, aceptar frase completa cuando el código tiene >= 2 chars o es numérico
-      if ((bCompact.length >= 2 || /^\d+$/.test(bCompact)) && hasWholePhrase(aNorm, bNorm)) return true;
-      if ((aCompact.length >= 2 || /^\d+$/.test(aCompact)) && hasWholePhrase(bNorm, aNorm)) return true;
-      // Soportar "#4021 Relámpago" vs "BR-4021" solo si hay parte numérica >= 3 dígitos como palabra completa
-      const numA = aNorm.split(' ').filter((t) => /^\d{3,}$/.test(t));
-      const numB = bNorm.split(' ').filter((t) => /^\d{3,}$/.test(t));
+      const aTokens = extractNonGenericCodeTokens(aNorm);
+      const bTokens = extractNonGenericCodeTokens(bNorm);
+      if (aTokens.length === 0 || bTokens.length === 0) return false;
+
+      const aClean = aTokens.join(' ');
+      const bClean = bTokens.join(' ');
+      if (aClean === bClean) return true;
+
+      const aCompact = aClean.replace(/\s+/g, '');
+      const bCompact = bClean.replace(/\s+/g, '');
+      if (aCompact.length >= 2 && aCompact === bCompact) return true;
+
+      if ((bCompact.length >= 2 || /^\d+$/.test(bCompact)) && hasWholePhrase(aClean, bClean)) return true;
+      if ((aCompact.length >= 2 || /^\d+$/.test(aCompact)) && hasWholePhrase(bClean, aClean)) return true;
+
+      const numA = aTokens.filter((t) => /^\d{3,}$/.test(t));
+      const numB = bTokens.filter((t) => /^\d{3,}$/.test(t));
       if (numA.length > 0 && numB.length > 0 && numA.some((n) => numB.includes(n))) {
         return true;
       }
@@ -635,20 +677,28 @@
     // Para nombres o texto libre
     const aMeaningful = extractMeaningfulTokens(aNorm);
     const bMeaningful = extractMeaningfulTokens(bNorm);
-    if (aMeaningful.length > 0 && hasWholePhrase(bNorm, aNorm)) return true;
-    if (bMeaningful.length > 0 && hasWholePhrase(aNorm, bNorm)) return true;
-    if (aMeaningful.length > 0 && bMeaningful.length > 0) {
-      return aMeaningful.some((tok) => bMeaningful.includes(tok));
-    }
-    return false;
+    if (aMeaningful.length === 0 || bMeaningful.length === 0) return false;
+
+    const aClean = aMeaningful.join(' ');
+    const bClean = bMeaningful.join(' ');
+    if (aClean === bClean) return true;
+    if (hasWholePhrase(bClean, aClean) || hasWholePhrase(aClean, bClean)) return true;
+    return aMeaningful.some((tok) => bMeaningful.includes(tok));
   }
 
   function getFatherDescriptors(animal, animalsById) {
     const descriptors = [];
     let hasPadreIdValid = false;
     let hasPadreTexto = false;
+    let hasGenericOnlyFatherText = false;
     if (!animal) {
-      return { descriptors, hasPadreIdValid, hasPadreTexto, hasAnyFather: false };
+      return {
+        descriptors,
+        hasPadreIdValid,
+        hasPadreTexto,
+        hasGenericOnlyFatherText,
+        hasAnyFather: false
+      };
     }
 
     const padreId = String(animal.padre_id || '').trim();
@@ -666,16 +716,26 @@
     }
 
     const padreLibre = String(animal.padre || '').trim();
-    if (padreLibre) {
-      hasPadreTexto = true;
-      descriptors.push({ value: padreLibre, kind: 'name', source: 'padre_texto' });
-      descriptors.push({ value: padreLibre, kind: 'code', source: 'padre_texto' });
+    if (padreLibre && (!hasPadreIdValid || descriptors.length === 0)) {
+      const pNorm = normalizeIdentityToken(padreLibre);
+      const meaningful = extractMeaningfulTokens(pNorm);
+      const codeTokens = extractNonGenericCodeTokens(pNorm);
+      if (meaningful.length > 0 || codeTokens.length > 0) {
+        hasPadreTexto = true;
+        descriptors.push({ value: padreLibre, kind: 'name', source: 'padre_texto' });
+        if (meaningful.length === 0 && codeTokens.length > 0) {
+          descriptors.push({ value: padreLibre, kind: 'code', source: 'padre_texto' });
+        }
+      } else {
+        hasGenericOnlyFatherText = true;
+      }
     }
 
     return {
       descriptors,
       hasPadreIdValid,
       hasPadreTexto,
+      hasGenericOnlyFatherText,
       hasAnyFather: hasPadreIdValid || hasPadreTexto
     };
   }
@@ -732,6 +792,9 @@
     const pidA = String(animalA.padre_id || '').trim();
     const pidB = String(animalB.padre_id || '').trim();
     if (pidA && pidB && pidA === pidB) return true;
+    const hasLinkedA = Boolean(pidA && animalsById && typeof animalsById.has === 'function' && animalsById.has(pidA));
+    const hasLinkedB = Boolean(pidB && animalsById && typeof animalsById.has === 'function' && animalsById.has(pidB));
+    if (hasLinkedA && hasLinkedB) return false;
 
     const descA = getFatherDescriptors(animalA, animalsById).descriptors;
     const descB = getFatherDescriptors(animalB, animalsById).descriptors;
@@ -857,14 +920,22 @@
 
           const missingReasons = [];
           if (!fatherInfo.hasAnyFather) {
-            missingReasons.push('padre sin registrar');
+            missingReasons.push(
+              fatherInfo.hasGenericOnlyFatherText
+                ? 'padre solo con referencia genérica'
+                : 'padre sin registrar'
+            );
           }
           if (motherTextOnly) {
             missingReasons.push('madre registrada solo como texto');
           } else if (!motherLinked) {
             missingReasons.push('madre sin ficha vinculada');
           } else if (motherFatherInfo && !motherFatherInfo.hasAnyFather) {
-            missingReasons.push('abuelo materno sin registrar');
+            missingReasons.push(
+              motherFatherInfo.hasGenericOnlyFatherText
+                ? 'abuelo materno solo con referencia genérica'
+                : 'abuelo materno sin registrar'
+            );
           }
 
           if (missingReasons.length > 0) {
@@ -893,21 +964,22 @@
 
         females.forEach((f) => {
           if (!f || f.id === bull.id) return;
-          const isMadre = Boolean(
-            (bull.madre_id && bull.madre_id === f.id) ||
-            (!bull.madre_id && bull.madre && doesTextMatchAnimal(bull.madre, f)) ||
-            (bull.madre && doesTextMatchAnimal(bull.madre, f))
-          );
+          const bullMadreId = String(bull.madre_id || '').trim();
+          const hasLinkedBullMadre = Boolean(bullMadreId && animalsById.has(bullMadreId));
+          const isMadre = hasLinkedBullMadre
+            ? bullMadreId === f.id
+            : Boolean(bull.madre && doesTextMatchAnimal(bull.madre, f));
           if (isMadre) {
             madres.push(formatAnimalLabel(f));
             seen.add(f.id);
             return;
           }
 
-          const isHija = Boolean(
-            (f.padre_id && f.padre_id === bull.id) ||
-            (f.padre && doesTextMatchAnimal(f.padre, bull))
-          );
+          const femPadreId = String(f.padre_id || '').trim();
+          const hasLinkedFemPadre = Boolean(femPadreId && animalsById.has(femPadreId));
+          const isHija = hasLinkedFemPadre
+            ? femPadreId === bull.id
+            : Boolean(f.padre && doesTextMatchAnimal(f.padre, bull));
           if (isHija) {
             hijas.push(formatAnimalLabel(f));
             seen.add(f.id);
@@ -1293,7 +1365,6 @@
 
   function discardUnsavedChanges() {
     state.activePanel = null;
-    state.activePanelOverlayPushed = false;
     state.closingRepasoId = null;
     state.formDraft = null;
     state.formInitialSnapshot = '';
@@ -1329,9 +1400,7 @@
 
   function closeActivePanel(options = {}) {
     const returnAnimalId = options.returnToFicha !== false ? state.quickReturnAnimalId : null;
-    const wasOverlayPushed = state.activePanelOverlayPushed;
     state.activePanel = null;
-    state.activePanelOverlayPushed = false;
     state.closingRepasoId = null;
     state.formDraft = null;
     state.formInitialSnapshot = '';
@@ -1339,7 +1408,7 @@
     state.femalePickerQuery = '';
     state.quickReturnAnimalId = null;
 
-    if (wasOverlayPushed && !(options && options.fromPopState) && typeof host.notifyOverlayClosed === 'function') {
+    if (!(options && options.fromPopState) && typeof host.notifyOverlayClosed === 'function') {
       host.notifyOverlayClosed(REPRO_PANEL_OVERLAY_TYPE, {
         syncHistory: !(options && options.syncHistory === false)
       });
@@ -1392,7 +1461,6 @@
 
   function openPanel(panel, options = {}) {
     const isQuick = Boolean(options.isQuick);
-    const prevOverlay = state.activePanelOverlayPushed;
     state.activePanel = panel;
     state.closingRepasoId = options.repasoId || null;
     state.formError = '';
@@ -1402,11 +1470,8 @@
     state.formInitialSnapshot = buildSnapshot(panel, state.formDraft);
     state.quickReturnAnimalId = isQuick ? (options.returnAnimalId || null) : null;
 
-    if (!isQuick && !prevOverlay && typeof host.pushOverlay === 'function') {
-      state.activePanelOverlayPushed = true;
+    if (!isQuick && typeof host.pushOverlay === 'function') {
       host.pushOverlay(REPRO_PANEL_OVERLAY_TYPE, handleOverlayClose);
-    } else if (isQuick) {
-      state.activePanelOverlayPushed = false;
     }
 
     if (options.rerender !== false) {
@@ -1439,6 +1504,23 @@
     if (state.activeTab === nextTabId) return;
 
     const proceed = () => {
+      const tabMeta = TAB_BY_ID[nextTabId];
+      if (hasHostRouter && tabMeta) {
+        if (state.activeTab === 'termo' && nextTabId !== 'termo' && typeof TERMO.teardown === 'function') {
+          TERMO.teardown(tabMeta.view);
+        }
+        state.activeTab = nextTabId;
+        state.notice = '';
+        state.formError = '';
+        host.navigateToView(tabMeta.view, {
+          replace: true,
+          unwindOverlays: true,
+          skipDirtyCheck: true,
+          scrollToTop: false
+        });
+        return;
+      }
+
       if (state.activeTab === 'termo') {
         if (typeof TERMO.closeActivePanel === 'function') {
           TERMO.closeActivePanel({ rerender: false, syncHistory: true });
@@ -1446,7 +1528,7 @@
         if (typeof TERMO.teardown === 'function') {
           TERMO.teardown();
         }
-      } else if (state.activePanel) {
+      } else {
         closeActivePanel({ rerender: false, syncHistory: true, skipReturn: true });
       }
       state.activeTab = nextTabId;
@@ -1460,6 +1542,29 @@
     } else {
       proceed();
     }
+  }
+
+  function switchTabAndOpenPanel(targetTabId, panel, panelOptions = {}) {
+    const tabMeta = TAB_BY_ID[targetTabId];
+    if (!tabMeta) return;
+    if (hasHostRouter && state.activeTab !== targetTabId) {
+      if (state.activeTab === 'termo' && targetTabId !== 'termo' && typeof TERMO.teardown === 'function') {
+        TERMO.teardown(tabMeta.view);
+      }
+      state.activeTab = targetTabId;
+      host.navigateToView(tabMeta.view, {
+        replace: true,
+        unwindOverlays: true,
+        skipDirtyCheck: true,
+        scrollToTop: false,
+        onComplete: () => {
+          openPanel(panel, panelOptions);
+        }
+      });
+      return;
+    }
+    state.activeTab = targetTabId;
+    openPanel(panel, panelOptions);
   }
 
   /* ========================================================================
@@ -3493,24 +3598,27 @@
       if (agendaIaBtn) {
         const animalId = agendaIaBtn.getAttribute('data-agenda-ia');
         const celoId = agendaIaBtn.getAttribute('data-agenda-celo-id') || '';
-        state.activeTab = 'servicios';
-        openPanel('ia-form', { animalId, celoId });
+        confirmDiscardIfDirty(() => {
+          switchTabAndOpenPanel('servicios', 'ia-form', { animalId, celoId });
+        });
         return;
       }
 
       const agendaCeloBtn = e.target.closest('[data-agenda-celo]');
       if (agendaCeloBtn) {
         const animalId = agendaCeloBtn.getAttribute('data-agenda-celo');
-        state.activeTab = 'servicios';
-        openPanel('celo-form', { animalId });
+        confirmDiscardIfDirty(() => {
+          switchTabAndOpenPanel('servicios', 'celo-form', { animalId });
+        });
         return;
       }
 
       const agendaDiagBtn = e.target.closest('[data-agenda-diag]');
       if (agendaDiagBtn) {
         const animalId = agendaDiagBtn.getAttribute('data-agenda-diag');
-        state.activeTab = 'palpacion';
-        openPanel('diag-form', { animalId });
+        confirmDiscardIfDirty(() => {
+          switchTabAndOpenPanel('palpacion', 'diag-form', { animalId });
+        });
         return;
       }
 
@@ -3715,6 +3823,7 @@
   function init(hostApi) {
     if (hostApi && typeof hostApi === 'object') {
       host = Object.assign({}, host, hostApi);
+      hasHostRouter = typeof hostApi.navigateToView === 'function';
     }
     if (typeof TERMO.init === 'function') {
       TERMO.init(hostApi);
@@ -3728,11 +3837,17 @@
   function onBeforeEnter(viewName, _params, _options) {
     const tab = TAB_BY_VIEW[viewName];
     if (tab) {
+      if (state.activeTab === 'termo' && tab.id !== 'termo' && typeof TERMO.teardown === 'function') {
+        TERMO.teardown(viewName);
+      }
       state.activeTab = tab.id;
     }
     if (state.quickActionPending) {
       state.quickActionPending = false;
     } else {
+      if (!(_options && _options.keepEditing)) {
+        discardUnsavedChanges();
+      }
       state.quickReturnAnimalId = null;
       state.notice = '';
     }
@@ -3748,9 +3863,15 @@
     currentOutlet = outlet;
     syncAnimalsSnapshot();
 
-    if (viewName && TAB_BY_VIEW[viewName] && !state.activeTab) {
+    if (viewName && TAB_BY_VIEW[viewName]) {
       state.activeTab = TAB_BY_VIEW[viewName].id;
     }
+
+    if (outlet.querySelector('.repro-tabs') && outlet.querySelector('#repro-tab-panel')) {
+      rerenderActiveTab();
+      return;
+    }
+
     const agendaCount = buildAgendaData().totalPending;
 
     outlet.innerHTML = `
@@ -3810,6 +3931,11 @@
     if (palpSearchTimer) {
       clearTimeout(palpSearchTimer);
       palpSearchTimer = null;
+    }
+    if (!nextViewName || !match(nextViewName)) {
+      discardUnsavedChanges();
+      state.quickReturnAnimalId = null;
+      state.quickActionPending = false;
     }
     boundMainRoot = null;
     currentOutlet = null;
