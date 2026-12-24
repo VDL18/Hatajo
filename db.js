@@ -166,7 +166,17 @@
   }
 
   /**
-   * Detecta chapetas repetidas entre animales activos (ignorando vacías).
+   * Normaliza una chapeta para comparación consistente entre formulario y fusión.
+   */
+  function normalizeChapeta(value) {
+    return String(value === null || typeof value === 'undefined' ? '' : value)
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toUpperCase();
+  }
+
+  /**
+   * Detecta chapetas repetidas únicamente entre animales activos (!deleted y estado === 'Activo').
    */
   function findDuplicateChapetas(animals) {
     const groups = new Map();
@@ -174,9 +184,10 @@
 
     animals.forEach((animal) => {
       if (!animal || animal.deleted === true) return;
-      const rawChapeta = typeof animal.chapeta === 'string' ? animal.chapeta.trim() : String(animal.chapeta || '').trim();
-      if (!rawChapeta) return;
-      const norm = rawChapeta.toLowerCase();
+      const estado = typeof animal.estado === 'string' ? animal.estado.trim() : '';
+      if (estado !== 'Activo') return;
+      const norm = normalizeChapeta(animal.chapeta);
+      if (!norm) return;
       if (!groups.has(norm)) {
         groups.set(norm, []);
       }
@@ -204,6 +215,54 @@
 
     duplicates.sort((a, b) => a.chapeta.localeCompare(b.chapeta, 'es-CO', { numeric: true, sensitivity: 'base' }));
     return duplicates;
+  }
+
+  /**
+   * Inspecciona sin efectos secundarios si el respaldo contiene registros
+   * con updated_at o created_at más de 10 minutos en el futuro.
+   */
+  function inspectBackupClockSkew(payload, nowMs = Date.now()) {
+    const stores = payload && isPlainObject(payload.stores) ? payload.stores : {};
+    const futureThresholdMs = nowMs + FUTURE_CLOCK_TOLERANCE_MS;
+    let futureClockCount = 0;
+    let maxFutureDiffMs = 0;
+    let maxFutureTimestamp = '';
+
+    TEXT_BACKUP_STORES.forEach((storeName) => {
+      const rows = Array.isArray(stores[storeName]) ? stores[storeName] : [];
+      rows.forEach((record) => {
+        if (!isPlainObject(record)) return;
+
+        let recordMaxTime = -Infinity;
+        let recordMaxISO = '';
+
+        ['updated_at', 'created_at'].forEach((field) => {
+          const val = record[field];
+          if (!isValidISODate(val)) return;
+          const parsed = Date.parse(val);
+          if (parsed > futureThresholdMs && parsed > recordMaxTime) {
+            recordMaxTime = parsed;
+            recordMaxISO = val;
+          }
+        });
+
+        if (recordMaxTime > futureThresholdMs) {
+          futureClockCount += 1;
+          const diffMs = recordMaxTime - nowMs;
+          if (diffMs > maxFutureDiffMs) {
+            maxFutureDiffMs = diffMs;
+            maxFutureTimestamp = recordMaxISO;
+          }
+        }
+      });
+    });
+
+    return {
+      detected: futureClockCount > 0,
+      future_records_count: futureClockCount,
+      max_ahead_minutes: futureClockCount > 0 ? Math.max(1, Math.round(maxFutureDiffMs / 60000)) : 0,
+      max_timestamp: maxFutureTimestamp
+    };
   }
 
   /**
@@ -763,19 +822,27 @@
    * - Si incoming.updated_at < local.updated_at => OMITIDO
    * Detecta también fechas en el futuro (> 10 min) y chapetas duplicadas activas post-fusión.
    */
-  async function importAndMergeBackup(rawPayload) {
+  async function importAndMergeBackup(rawPayload, options = {}) {
     // Paso 1: Validación 100% previa antes de abrir transacción de escritura
     const validated = validateBackupPayload(rawPayload);
-    const db = await openDB();
     const nowMs = Date.now();
     const nowISO = new Date(nowMs).toISOString();
-    const futureThresholdMs = nowMs + FUTURE_CLOCK_TOLERANCE_MS;
+
+    // Paso 2: Revisar reloj adelantado ANTES de abrir la transacción readwrite
+    const clockSkewWarning = inspectBackupClockSkew(validated, nowMs);
+    if (clockSkewWarning.detected && !(options && options.allowFutureClock === true)) {
+      const skewErr = new Error(
+        `El respaldo contiene ${clockSkewWarning.future_records_count} registro(s) con fecha adelantada (~${clockSkewWarning.max_ahead_minutes} min en el futuro). Confirme antes de fusionar.`
+      );
+      skewErr.code = 'FUTURE_CLOCK_DETECTED';
+      skewErr.clock_skew_warning = clockSkewWarning;
+      throw skewErr;
+    }
+
+    const db = await openDB();
 
     const summary = await new Promise((resolve, reject) => {
       const tx = db.transaction(TEXT_BACKUP_STORES, 'readwrite');
-      let futureClockCount = 0;
-      let maxFutureDiffMs = 0;
-      let maxFutureTimestamp = '';
 
       const mergeSummary = {
         schema_version: validated.schema_version,
@@ -824,15 +891,6 @@
             const key = incoming[keyField];
             const current = localMap.get(key);
             const incomingTime = Date.parse(incoming.updated_at);
-
-            if (incomingTime > futureThresholdMs) {
-              futureClockCount += 1;
-              const diffMs = incomingTime - nowMs;
-              if (diffMs > maxFutureDiffMs) {
-                maxFutureDiffMs = diffMs;
-                maxFutureTimestamp = incoming.updated_at;
-              }
-            }
 
             // Claves locales propias de cada dispositivo: no sobrescribir si ya existen localmente
             if (storeName === 'config' && LOCAL_ONLY_CONFIG_KEYS.includes(key)) {
@@ -936,12 +994,7 @@
       });
 
       tx.oncomplete = () => {
-        mergeSummary.clock_skew_warning = {
-          detected: futureClockCount > 0,
-          future_records_count: futureClockCount,
-          max_ahead_minutes: futureClockCount > 0 ? Math.max(1, Math.round(maxFutureDiffMs / 60000)) : 0,
-          max_timestamp: maxFutureTimestamp
-        };
+        mergeSummary.clock_skew_warning = clockSkewWarning;
         resolve(mergeSummary);
       };
 
@@ -954,9 +1007,14 @@
       };
     });
 
-    // Verificar chapetas duplicadas entre todos los animales activos (!deleted) tras completar la fusión
-    const activeAnimals = await getAll('animales');
-    summary.duplicate_chapetas = findDuplicateChapetas(activeAnimals);
+    // Verificar chapetas duplicadas solo en animales activos (!deleted y estado === 'Activo')
+    try {
+      const nonDeletedAnimals = await getAll('animales');
+      summary.duplicate_chapetas = findDuplicateChapetas(nonDeletedAnimals);
+    } catch (dupErr) {
+      console.warn('No se pudo completar la verificación post-fusión de chapetas duplicadas:', dupErr);
+      summary.duplicate_chapetas = [];
+    }
     return summary;
   }
 
@@ -1337,6 +1395,7 @@
     ALL_STORES,
     TEXT_BACKUP_STORES,
     generateUUIDv4,
+    normalizeChapeta,
     openDB,
     getAll,
     getById,
@@ -1352,6 +1411,7 @@
     getDatabaseStats,
     exportBackupData,
     validateBackupPayload,
+    inspectBackupClockSkew,
     importAndMergeBackup
   });
 })(window);

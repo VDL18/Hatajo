@@ -292,9 +292,10 @@
 
   let toastTimer = null;
   let historySeq = 0;
+  let historySteps = 0;
   let historyInitialized = false;
   let historyTrail = [];
-  let pendingOverlayBackCount = 0;
+  let pendingHistoryTask = null;
   let restoreRequestSeq = 0;
   const overlayStack = [];
   let confirmModalState = null;
@@ -338,13 +339,14 @@
     return clean || 'finca';
   }
 
-  function buildBackupFileName(dateObj = new Date()) {
+  function buildBackupFileName(dateObj = new Date(), extension = 'json') {
     const year = dateObj.getFullYear();
     const month = String(dateObj.getMonth() + 1).padStart(2, '0');
     const day = String(dateObj.getDate()).padStart(2, '0');
     const hours = String(dateObj.getHours()).padStart(2, '0');
     const minutes = String(dateObj.getMinutes()).padStart(2, '0');
-    return `hatajo-respaldo-${year}-${month}-${day}-${hours}${minutes}.json`;
+    const ext = extension === 'txt' ? 'txt' : 'json';
+    return `hatajo-respaldo-${year}-${month}-${day}-${hours}${minutes}.${ext}`;
   }
 
   function canShareBackupFiles() {
@@ -357,7 +359,7 @@
       ) {
         return false;
       }
-      const probeFile = new File(['{}'], 'hatajo-respaldo.json', { type: 'application/json' });
+      const probeFile = new File(['{}'], 'hatajo-respaldo.txt', { type: 'text/plain' });
       return navigator.canShare({ files: [probeFile] });
     } catch (_e) {
       return false;
@@ -999,14 +1001,14 @@
               <polyline points="17 8 12 3 7 8"/>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
-            <span>Importar y fusionar (.json)</span>
+            <span>Importar y fusionar (.json / .txt)</span>
           </button>
 
           <input
             type="file"
             id="input-archivo-respaldo"
             class="sr-only"
-            accept=".json,application/json,text/plain,*/*"
+            accept=".json,.txt,application/json,text/plain,*/*"
           >
         </div>
 
@@ -1069,7 +1071,7 @@
           </li>
           <li class="spec-list__item">
             <span class="spec-list__key">2. Teléfono B</span>
-            <span class="spec-list__val">Toque "Importar y fusionar (.json)" y elija el archivo recibido. El sistema valida todo el archivo antes de escribir.</span>
+            <span class="spec-list__val">Toque "Importar y fusionar (.json / .txt)" y elija el archivo recibido (.json o .txt). El sistema valida todo el archivo antes de escribir.</span>
           </li>
           <li class="spec-list__item">
             <span class="spec-list__key">3. Regla LWW</span>
@@ -1326,10 +1328,10 @@
     }
   }
 
-  async function createBackupExportData() {
+  async function createBackupExportData(extension = 'json') {
     const backupPayload = await DB.exportBackupData();
     const jsonText = JSON.stringify(backupPayload, null, 2);
-    const fileName = buildBackupFileName(new Date());
+    const fileName = buildBackupFileName(new Date(), extension);
     return { backupPayload, jsonText, fileName };
   }
 
@@ -1338,7 +1340,7 @@
     try {
       if (exportBtn) exportBtn.disabled = true;
 
-      const { backupPayload, jsonText, fileName } = await createBackupExportData();
+      const { backupPayload, jsonText, fileName } = await createBackupExportData('json');
       const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
 
       const objectUrl = URL.createObjectURL(blob);
@@ -1377,14 +1379,14 @@
     try {
       if (shareBtn) shareBtn.disabled = true;
 
-      const { backupPayload, jsonText, fileName } = await createBackupExportData();
+      const { backupPayload, jsonText, fileName } = await createBackupExportData('txt');
       if (typeof File !== 'function' || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
         throw new Error('Este navegador no soporta compartir archivos directamente.');
       }
 
-      const file = new File([jsonText], fileName, { type: 'application/json' });
+      const file = new File([jsonText], fileName, { type: 'text/plain' });
       if (typeof navigator.canShare !== 'function' || !navigator.canShare({ files: [file] })) {
-        throw new Error('Este dispositivo no permite compartir archivos .json desde el navegador.');
+        throw new Error('Este dispositivo no permite compartir archivos .txt desde el navegador.');
       }
 
       await navigator.share({
@@ -1394,16 +1396,49 @@
 
       state.lastExportNotice = `Respaldo "${fileName}" compartido (${backupPayload.meta.total_records} registros en 7 almacenes de texto; almacén "fotos" excluido).`;
       renderCurrentView(false);
-      showToast('Respaldo (.json) listo para compartir.');
+      showToast('Respaldo (.txt) listo para compartir.');
     } catch (err) {
       if (err && err.name === 'AbortError') {
         return;
       }
       state.lastExportNotice = '';
-      reportError(err, 'Error compartiendo respaldo JSON');
+      reportError(err, 'Error compartiendo respaldo .txt');
       showToast('No se pudo compartir el respaldo.');
     } finally {
       if (shareBtn) shareBtn.disabled = false;
+    }
+  }
+
+  async function executeBackupMerge(parsedPayload, options = {}) {
+    const importBtn = document.getElementById('btn-importar-fusionar');
+    state.lastMergeError = '';
+    state.lastMergeSummary = null;
+
+    try {
+      if (importBtn) importBtn.disabled = true;
+
+      const mergeSummary = await DB.importAndMergeBackup(parsedPayload, {
+        allowFutureClock: Boolean(options && options.allowFutureClock)
+      });
+      await refreshFarmIdentityAndStats();
+      if (window.CG_HATO && typeof window.CG_HATO.reloadFromDB === 'function') {
+        await window.CG_HATO.reloadFromDB();
+      }
+
+      state.lastMergeSummary = mergeSummary;
+      state.lastMergeError = '';
+      renderCurrentView(false);
+      showToast(
+        `Fusión lista: +${mergeSummary.added} agregados, ${mergeSummary.updated} actualizados, ${mergeSummary.skipped} omitidos.`
+      );
+    } catch (err) {
+      // Error de validación o escritura: se informa claramente en la tarjeta sin corromper nada
+      state.lastMergeError = err && err.message ? err.message : String(err);
+      renderCurrentView(false);
+      showToast('Archivo rechazado: revise el detalle en pantalla.');
+    } finally {
+      const currentImportBtn = document.getElementById('btn-importar-fusionar');
+      if (currentImportBtn) currentImportBtn.disabled = false;
     }
   }
 
@@ -1431,18 +1466,28 @@
         throw new Error('El archivo no contiene un formato JSON válido o está truncado.');
       }
 
-      const mergeSummary = await DB.importAndMergeBackup(parsedPayload);
-      await refreshFarmIdentityAndStats();
-      if (window.CG_HATO && typeof window.CG_HATO.reloadFromDB === 'function') {
-        await window.CG_HATO.reloadFromDB();
+      // Validar estructura e inspeccionar reloj adelantado ANTES de escribir en IndexedDB
+      const validated = DB.validateBackupPayload(parsedPayload);
+      const clockSkew = DB.inspectBackupClockSkew(validated);
+      if (clockSkew && clockSkew.detected) {
+        openConfirmModal({
+          pushHistory: true,
+          unwindBeforeLeave: true,
+          title: 'Reloj adelantado detectado',
+          message: `Se detectaron ${clockSkew.future_records_count} registro(s) con fecha/hora más de 10 minutos en el futuro (hasta ~${clockSkew.max_ahead_minutes} min adelante de este teléfono). El otro dispositivo puede tener la fecha/hora mal configurada y podría sobrescribir datos más recientes. ¿Desea fusionar de todos modos?`,
+          stayLabel: 'Cancelar',
+          leaveLabel: 'Fusionar de todos modos',
+          onStay: () => {
+            showToast('Fusión cancelada. No se modificó la base de datos.');
+          },
+          onLeave: () => {
+            executeBackupMerge(parsedPayload, { allowFutureClock: true });
+          }
+        });
+        return;
       }
 
-      state.lastMergeSummary = mergeSummary;
-      state.lastMergeError = '';
-      renderCurrentView(false);
-      showToast(
-        `Fusión lista: +${mergeSummary.added} agregados, ${mergeSummary.updated} actualizados, ${mergeSummary.skipped} omitidos.`
-      );
+      await executeBackupMerge(parsedPayload, { allowFutureClock: false });
     } catch (err) {
       // Error de validación o formato: se informa claramente en la tarjeta sin corromper nada
       state.lastMergeError = err && err.message ? err.message : String(err);
@@ -1451,7 +1496,8 @@
     } finally {
       // Limpia el input para permitir volver a elegir el mismo archivo tras corregirlo
       input.value = '';
-      if (importBtn) importBtn.disabled = false;
+      const currentImportBtn = document.getElementById('btn-importar-fusionar');
+      if (currentImportBtn) currentImportBtn.disabled = false;
     }
   }
 
@@ -1718,11 +1764,22 @@
       } else {
         history.pushState(stateObj, '');
       }
+      return true;
     } catch (_e) {
       if (typeof hashUrl === 'string' && hashUrl.startsWith('#')) {
         window.location.hash = hashUrl;
       }
+      return false;
     }
+  }
+
+  function isDirtyAnimalFormActive() {
+    return Boolean(
+      state.currentView === 'hato-nuevo' &&
+      window.CG_HATO &&
+      typeof window.CG_HATO.isFormDirty === 'function' &&
+      window.CG_HATO.isFormDirty()
+    );
   }
 
   function pushOverlay(type, closeDOMFn, options = {}) {
@@ -1737,12 +1794,23 @@
     const shouldPushHistory = options.pushHistory !== false;
     let historyPushed = false;
     if (shouldPushHistory) {
-      const baseDepth = (history.state && history.state.__cgHistory && typeof history.state.depth === 'number')
-        ? history.state.depth
-        : Math.max(0, historyTrail.length - 1);
-      const overlayState = createHistoryState(state.currentView, state.currentParams, type, baseDepth + 1);
-      safePushState(overlayState);
-      historyPushed = true;
+      if (
+        options.reuseCurrentOverlaySlot &&
+        historySteps > 0 &&
+        history.state &&
+        history.state.__cgHistory &&
+        history.state.overlay
+      ) {
+        safeReplaceState(createHistoryState(state.currentView, state.currentParams, type, historySteps));
+        historyPushed = true;
+      } else {
+        const nextDepth = historySteps + 1;
+        const overlayState = createHistoryState(state.currentView, state.currentParams, type, nextDepth);
+        if (safePushState(overlayState)) {
+          historySteps = nextDepth;
+          historyPushed = true;
+        }
+      }
     }
 
     const entry = {
@@ -1765,26 +1833,50 @@
     if (
       options.syncHistory !== false &&
       entry.historyPushed &&
+      historySteps > 0 &&
       history.state &&
       history.state.__cgHistory &&
       history.state.overlay === type
     ) {
-      pendingOverlayBackCount += 1;
+      pendingHistoryTask = { type: 'overlay-sync', steps: 1 };
       try {
         history.back();
         return true;
       } catch (_e) {
-        pendingOverlayBackCount = Math.max(0, pendingOverlayBackCount - 1);
+        pendingHistoryTask = null;
       }
     }
     return false;
+  }
+
+  function unwindOverlayHistoryAndRun(steps, onSettled) {
+    const finish = typeof onSettled === 'function' ? onSettled : () => {};
+    const count = Math.min(Math.max(0, Number(steps) || 0), historySteps);
+    if (count <= 0) {
+      finish();
+      return false;
+    }
+
+    pendingHistoryTask = { type: 'unwind-and-run', steps: count, onSettled: finish };
+    try {
+      if (count === 1) {
+        history.back();
+      } else {
+        history.go(-count);
+      }
+      return true;
+    } catch (_e) {
+      pendingHistoryTask = null;
+      finish();
+      return false;
+    }
   }
 
   function closeAllOverlaysSilently() {
     while (overlayStack.length > 0) {
       const entry = overlayStack.pop();
       try {
-        entry.closeDOM();
+        entry.closeDOM({ silent: true });
       } catch (_e) { /* noop */ }
     }
   }
@@ -1893,7 +1985,8 @@
       onStay: typeof options.onStay === 'function' ? options.onStay : null,
       prevFocus,
       prevBodyOverflow,
-      historyPushed
+      historyPushed,
+      unwindBeforeLeave: Boolean(options.unwindBeforeLeave)
     };
 
     document.body.style.overflow = 'hidden';
@@ -1903,12 +1996,18 @@
       stayBtn.focus();
     }
 
-    pushOverlay('modal', () => closeConfirmModal('stay', { fromPopState: true }), {
-      pushHistory: historyPushed,
-      repushOnPop: Boolean(options.repushOnPop),
-      repushState: options.repushState || null,
-      repushHash: options.repushHash || null
-    });
+    const overlayEntry = pushOverlay(
+      'modal',
+      (opts) => closeConfirmModal('stay', Object.assign({ fromPopState: true }, opts)),
+      {
+        pushHistory: historyPushed,
+        reuseCurrentOverlaySlot: Boolean(options.reuseCurrentOverlaySlot),
+        repushOnPop: Boolean(options.repushOnPop),
+        repushState: options.repushState || null,
+        repushHash: options.repushHash || null
+      }
+    );
+    confirmModalState.historyPushed = Boolean(overlayEntry && overlayEntry.historyPushed);
   }
 
   function closeConfirmModal(action = 'stay', options = {}) {
@@ -1928,11 +2027,26 @@
     }
 
     if (action === 'leave') {
+      const hadPushedOverlay = Boolean(
+        !(options && options.fromPopState) &&
+        modalState.historyPushed &&
+        historySteps > 0 &&
+        history.state &&
+        history.state.__cgHistory &&
+        history.state.overlay === 'modal'
+      );
       if (!(options && options.fromPopState)) {
         notifyOverlayClosed('modal', { syncHistory: false });
       }
-      if (modalState.onLeave) {
-        modalState.onLeave({ hadPushedModalHistory: modalState.historyPushed });
+      const invokeLeave = () => {
+        if (modalState.onLeave) {
+          modalState.onLeave({ hadPushedModalHistory: hadPushedOverlay });
+        }
+      };
+      if (modalState.unwindBeforeLeave && hadPushedOverlay) {
+        unwindOverlayHistoryAndRun(1, invokeLeave);
+      } else {
+        invokeLeave();
       }
       return;
     }
@@ -1940,9 +2054,67 @@
     if (!(options && options.fromPopState)) {
       notifyOverlayClosed('modal', { syncHistory: !(options && options.syncHistory === false) });
     }
-    if (modalState.onStay) {
+    if (!(options && options.silent) && modalState.onStay) {
       modalState.onStay();
     }
+  }
+
+  function finishCollapseToInicio(onComplete) {
+    historySteps = 0;
+    const inicioParams = {};
+    const inicioHash = buildHashForView('inicio-alertas', inicioParams);
+    safeReplaceState(createHistoryState('inicio-alertas', inicioParams, null, 0), inicioHash);
+    historyTrail = [{ view: 'inicio-alertas', params: inicioParams }];
+    historyInitialized = true;
+    state.currentView = 'inicio-alertas';
+    state.currentParams = inicioParams;
+    state.lastViewByModule.inicio = 'inicio-alertas';
+    renderCurrentView(true);
+    if (typeof onComplete === 'function') {
+      onComplete();
+    }
+  }
+
+  function collapseToInicioBase(options = {}) {
+    restoreRequestSeq += 1;
+    closeAllOverlaysSilently();
+    const onComplete = options && typeof options.onComplete === 'function' ? options.onComplete : null;
+    if (historySteps > 0) {
+      const stepsToBase = historySteps;
+      pendingHistoryTask = { type: 'collapse-inicio', steps: stepsToBase, onComplete };
+      try {
+        history.go(-stepsToBase);
+        return;
+      } catch (_e) {
+        pendingHistoryTask = null;
+      }
+    }
+    finishCollapseToInicio(onComplete);
+  }
+
+  function leaveFormToView(viewId, nextParams, options = {}) {
+    if (viewId !== 'hato-nuevo' && historySteps >= 1) {
+      const prevEntry = historyTrail[historySteps - 1];
+      if (
+        prevEntry &&
+        serializeRouteKey(prevEntry.view, prevEntry.params) === serializeRouteKey(viewId, nextParams)
+      ) {
+        if (typeof options.onComplete === 'function') {
+          pendingHistoryTask = { type: 'back-to-view', steps: 1, onComplete: options.onComplete };
+        }
+        try {
+          history.back();
+          return;
+        } catch (_e) {
+          pendingHistoryTask = null;
+        }
+      }
+    }
+    navigateToView(viewId, Object.assign({}, options, {
+      replace: true,
+      skipDirtyCheck: true,
+      params: nextParams
+    }));
   }
 
   function navigateToView(viewId, options = {}) {
@@ -1965,6 +2137,104 @@
     const isSameRoute = historyInitialized && prevRouteKey === nextRouteKey;
 
     if (!options.fromPopState) {
+      // Paso A: Proteger cambios sin guardar en TODA navegación
+      if (!options.skipDirtyCheck && isDirtyAnimalFormActive()) {
+        if (isSameRoute && !options.replace) {
+          if (overlayStack.length > 0) {
+            closeTopOverlayWithHistorySync();
+          }
+          return;
+        }
+
+        const hadDrawerOverlayHistory = Boolean(
+          isDrawerOpen() &&
+          historySteps > 0 &&
+          history.state &&
+          history.state.__cgHistory &&
+          history.state.overlay === 'drawer'
+        );
+        if (isDrawerOpen()) {
+          closeDrawer(false, { syncHistory: false });
+        }
+        const shouldCollapse = Boolean(options.collapseToBase && viewId === 'inicio-alertas');
+
+        openConfirmModal({
+          pushHistory: true,
+          reuseCurrentOverlaySlot: hadDrawerOverlayHistory,
+          unwindBeforeLeave: !shouldCollapse,
+          message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
+          stayLabel: 'Seguir editando',
+          leaveLabel: 'Salir sin guardar',
+          onStay: () => {
+            if (typeof options.onCancel === 'function') {
+              options.onCancel();
+            }
+          },
+          onLeave: () => {
+            if (window.CG_HATO && typeof window.CG_HATO.discardFormChanges === 'function') {
+              window.CG_HATO.discardFormChanges();
+            }
+            if (shouldCollapse) {
+              collapseToInicioBase({ onComplete: options.onComplete });
+            } else {
+              leaveFormToView(viewId, nextParams, options);
+            }
+          }
+        });
+        return;
+      }
+
+      // Paso B: Colapsar historial a la entrada base #inicio-alertas
+      if (options.collapseToBase && viewId === 'inicio-alertas') {
+        if (
+          state.currentView === 'hato-nuevo' &&
+          window.CG_HATO &&
+          typeof window.CG_HATO.discardFormChanges === 'function'
+        ) {
+          window.CG_HATO.discardFormChanges();
+        }
+        if (
+          state.currentView === 'inicio-alertas' &&
+          historySteps === 0 &&
+          overlayStack.length === 0 &&
+          !options.forceRender
+        ) {
+          if (typeof options.onComplete === 'function') {
+            options.onComplete();
+          }
+          return;
+        }
+        collapseToInicioBase({ onComplete: options.onComplete });
+        return;
+      }
+
+      // Paso C: Salida limpia desde hato-nuevo sin dejar formulario fantasma
+      if (state.currentView === 'hato-nuevo' && !options.replace && !isSameRoute) {
+        const hadPushedHistoryOverlay = Boolean(
+          historySteps > 0 &&
+          history.state &&
+          history.state.__cgHistory &&
+          history.state.overlay
+        );
+        if (overlayStack.length > 0) {
+          closeAllOverlaysSilently();
+        }
+        if (hadPushedHistoryOverlay) {
+          unwindOverlayHistoryAndRun(1, () => {
+            if (window.CG_HATO && typeof window.CG_HATO.discardFormChanges === 'function') {
+              window.CG_HATO.discardFormChanges();
+            }
+            leaveFormToView(viewId, nextParams, options);
+          });
+          return;
+        }
+        if (window.CG_HATO && typeof window.CG_HATO.discardFormChanges === 'function') {
+          window.CG_HATO.discardFormChanges();
+        }
+        leaveFormToView(viewId, nextParams, options);
+        return;
+      }
+
       restoreRequestSeq += 1;
 
       if (isSameRoute && !options.replace) {
@@ -1974,17 +2244,18 @@
         if (options.forceRender) {
           renderCurrentView(options.scrollToTop !== false);
         }
+        if (typeof options.onComplete === 'function') {
+          options.onComplete();
+        }
         return;
       }
 
+      // Paso D: Historial normal
       if (viewId === 'hato-nuevo' && !options.keepEditing && window.CG_HATO) {
         window.CG_HATO.prepareCreateMode();
       }
 
       const hadHistoryOverlay = Boolean(history.state && history.state.__cgHistory && history.state.overlay);
-      const currentDepth = (history.state && history.state.__cgHistory && typeof history.state.depth === 'number')
-        ? history.state.depth
-        : Math.max(0, historyTrail.length - 1);
 
       if (overlayStack.length > 0) {
         closeAllOverlaysSilently();
@@ -1993,37 +2264,41 @@
       const targetHash = buildHashForView(viewId, nextParams);
       if (!historyInitialized) {
         historySeq = 0;
+        historySteps = 0;
         safeReplaceState(createHistoryState(viewId, nextParams, null, 0, 0), targetHash);
         historyTrail = [{ view: viewId, params: nextParams }];
         historyInitialized = true;
       } else if (hadHistoryOverlay || options.replace) {
-        safeReplaceState(createHistoryState(viewId, nextParams, null, currentDepth), targetHash);
-        historyTrail[currentDepth] = { view: viewId, params: nextParams };
-        historyTrail.length = currentDepth + 1;
+        safeReplaceState(createHistoryState(viewId, nextParams, null, historySteps), targetHash);
+        historyTrail[historySteps] = { view: viewId, params: nextParams };
+        historyTrail.length = historySteps + 1;
       } else {
-        const nextDepth = currentDepth + 1;
-        safePushState(createHistoryState(viewId, nextParams, null, nextDepth), targetHash);
-        historyTrail[nextDepth] = { view: viewId, params: nextParams };
-        historyTrail.length = nextDepth + 1;
+        const nextDepth = historySteps + 1;
+        if (safePushState(createHistoryState(viewId, nextParams, null, nextDepth), targetHash)) {
+          historySteps = nextDepth;
+        }
+        historyTrail[historySteps] = { view: viewId, params: nextParams };
+        historyTrail.length = historySteps + 1;
       }
     }
 
+    // Paso E: Evitar que Hato recuerde hato-ficha o hato-nuevo como vista por defecto
     const viewDef = VIEWS[viewId];
     state.currentView = viewId;
     state.currentParams = nextParams;
-    state.lastViewByModule[viewDef.module] = viewId === 'hato-ficha' ? 'hato-lista' : viewId;
+    state.lastViewByModule[viewDef.module] = (viewId === 'hato-ficha' || viewId === 'hato-nuevo')
+      ? 'hato-lista'
+      : viewId;
 
     renderCurrentView(options.scrollToTop !== false);
+    if (typeof options.onComplete === 'function') {
+      options.onComplete();
+    }
   }
 
   function navigateBackOrTo(fallbackView, fallbackParams = {}, options = {}) {
-    const currentDepth = (history.state && history.state.__cgHistory && typeof history.state.depth === 'number')
-      ? history.state.depth
-      : 0;
-    const stepsBack = options.hadPushedModalHistory ? 2 : 1;
-
-    if (currentDepth >= stepsBack) {
-      const targetTrailEntry = historyTrail[currentDepth - stepsBack];
+    if (historySteps >= 1) {
+      const targetTrailEntry = historyTrail[historySteps - 1];
       const exactMatch = Boolean(
         targetTrailEntry &&
         serializeRouteKey(targetTrailEntry.view, targetTrailEntry.params) ===
@@ -2031,11 +2306,7 @@
       );
       if (options.preferHistoryBack || exactMatch) {
         try {
-          if (stepsBack === 1) {
-            history.back();
-          } else {
-            history.go(-stepsBack);
-          }
+          history.back();
           return;
         } catch (_e) { /* continuar con fallback */ }
       }
@@ -2043,11 +2314,12 @@
 
     navigateToView(fallbackView, {
       replace: Boolean(options.replace),
+      skipDirtyCheck: Boolean(options.skipDirtyCheck),
       params: fallbackParams
     });
   }
 
-  async function restoreFromHistoryState(targetState) {
+  async function restoreFromHistoryState(targetState, onComplete) {
     const reqId = (restoreRequestSeq += 1);
     let viewId = (targetState && typeof targetState.view === 'string' && Object.prototype.hasOwnProperty.call(VIEWS, targetState.view))
       ? targetState.view
@@ -2095,49 +2367,93 @@
     }
 
     if (reqId !== restoreRequestSeq) return;
-    navigateToView(viewId, { fromPopState: true, keepEditing: true, params });
+    navigateToView(viewId, { fromPopState: true, keepEditing: true, params, onComplete });
   }
 
   function handlePopState(event) {
     const targetState = event && event.state && event.state.__cgHistory ? event.state : null;
 
-    if (pendingOverlayBackCount > 0) {
-      pendingOverlayBackCount -= 1;
-      if (
-        targetState &&
-        !targetState.overlay &&
-        serializeRouteKey(targetState.view, targetState.params) ===
-          serializeRouteKey(state.currentView, state.currentParams)
-      ) {
+    // 1. Resolver tareas de historial programático (colapso a Inicio, desapilado de modal, overlay sync, back)
+    if (pendingHistoryTask) {
+      const task = pendingHistoryTask;
+      pendingHistoryTask = null;
+
+      if (task.type === 'collapse-inicio') {
+        finishCollapseToInicio(task.onComplete);
+        return;
+      }
+
+      if (targetState && typeof targetState.depth === 'number' && targetState.depth >= 0) {
+        historySteps = targetState.depth;
+      } else {
+        historySteps = Math.max(0, historySteps - (task.steps || 1));
+      }
+
+      if (task.type === 'unwind-and-run') {
+        if (typeof task.onSettled === 'function') {
+          task.onSettled();
+        }
+        return;
+      }
+
+      if (task.type === 'overlay-sync') {
+        if (
+          targetState &&
+          !targetState.overlay &&
+          serializeRouteKey(targetState.view, targetState.params) ===
+            serializeRouteKey(state.currentView, state.currentParams)
+        ) {
+          return;
+        }
+      }
+
+      if (task.type === 'back-to-view') {
+        if (
+          state.currentView === 'hato-nuevo' &&
+          (!targetState || targetState.view !== 'hato-nuevo') &&
+          window.CG_HATO &&
+          typeof window.CG_HATO.discardFormChanges === 'function'
+        ) {
+          window.CG_HATO.discardFormChanges();
+        }
+        restoreFromHistoryState(targetState, task.onComplete);
         return;
       }
     }
 
+    // 2. Desapilar y cerrar solo la capa flotante superior
     if (overlayStack.length > 0) {
       const topOverlay = overlayStack.pop();
       try {
         topOverlay.closeDOM();
       } catch (_e) { /* noop */ }
       if (topOverlay.repushOnPop && topOverlay.repushState) {
-        safePushState(topOverlay.repushState, topOverlay.repushHash);
+        if (safePushState(topOverlay.repushState, topOverlay.repushHash)) {
+          historySteps = topOverlay.repushState.depth;
+          historyTrail[historySteps] = { view: topOverlay.repushState.view, params: topOverlay.repushState.params };
+        }
+      } else if (targetState && typeof targetState.depth === 'number' && targetState.depth >= 0) {
+        historySteps = targetState.depth;
+      } else {
+        historySteps = Math.max(0, historySteps - 1);
       }
       return;
     }
 
-    if (
-      state.currentView === 'hato-nuevo' &&
-      window.CG_HATO &&
-      typeof window.CG_HATO.isFormDirty === 'function' &&
-      window.CG_HATO.isFormDirty()
-    ) {
+    // 3. Confirmación si intenta salir de hato-nuevo con cambios sin guardar
+    if (isDirtyAnimalFormActive()) {
       const formParams = getCurrentViewParams('hato-nuevo');
-      const formDepth = targetState && typeof targetState.depth === 'number'
-        ? targetState.depth + 1
-        : Math.max(1, historyTrail.length - 1);
+      const prevDepth = targetState && typeof targetState.depth === 'number' && targetState.depth >= 0
+        ? targetState.depth
+        : Math.max(0, historySteps - 1);
+      const formDepth = prevDepth + 1;
       const formState = createHistoryState('hato-nuevo', formParams, null, formDepth);
       const formHash = buildHashForView('hato-nuevo', formParams);
 
-      safePushState(formState, formHash);
+      if (safePushState(formState, formHash)) {
+        historySteps = formDepth;
+        historyTrail[formDepth] = { view: 'hato-nuevo', params: formParams };
+      }
       openConfirmModal({
         pushHistory: false,
         repushOnPop: true,
@@ -2154,6 +2470,14 @@
       return;
     }
 
+    // 4. Sincronizar historySteps desde targetState.depth
+    if (targetState && typeof targetState.depth === 'number' && targetState.depth >= 0) {
+      historySteps = targetState.depth;
+    } else {
+      historySteps = Math.max(0, historySteps - 1);
+    }
+
+    // 5. Ignorar overlay huérfano de la misma vista
     if (
       targetState &&
       targetState.overlay &&
@@ -2163,6 +2487,17 @@
       return;
     }
 
+    // 6. Limpiar borrador al salir de hato-nuevo limpio con Atrás
+    if (
+      state.currentView === 'hato-nuevo' &&
+      (!targetState || targetState.view !== 'hato-nuevo') &&
+      window.CG_HATO &&
+      typeof window.CG_HATO.discardFormChanges === 'function'
+    ) {
+      window.CG_HATO.discardFormChanges();
+    }
+
+    // 7. Restaurar vista desde el historial
     restoreFromHistoryState(targetState);
   }
 
@@ -2205,17 +2540,20 @@
 
     if (quickSearchBtn) {
       quickSearchBtn.addEventListener('click', () => {
+        const focusSearch = () => {
+          setTimeout(() => {
+            const searchInput = document.getElementById('input-hato-search');
+            if (searchInput && typeof searchInput.focus === 'function') {
+              searchInput.focus();
+            }
+          }, 40);
+        };
         if (state.currentView !== 'hato-lista') {
-          navigateToView('hato-lista');
+          navigateToView('hato-lista', { onComplete: focusSearch });
         } else {
           window.scrollTo({ top: 0, behavior: 'auto' });
+          focusSearch();
         }
-        setTimeout(() => {
-          const searchInput = document.getElementById('input-hato-search');
-          if (searchInput && typeof searchInput.focus === 'function') {
-            searchInput.focus();
-          }
-        }, 40);
       });
     }
 
@@ -2251,7 +2589,7 @@
       subBtn.addEventListener('click', () => {
         const targetView = subBtn.getAttribute('data-view');
         if (targetView) {
-          navigateToView(targetView);
+          navigateToView(targetView, { collapseToBase: targetView === 'inicio-alertas' });
         }
       });
     });
@@ -2277,7 +2615,12 @@
         if (!sel) return;
         const targetView = sel.value;
         if (targetView) {
-          navigateToView(targetView);
+          navigateToView(targetView, {
+            collapseToBase: targetView === 'inicio-alertas',
+            onCancel: () => {
+              sel.value = state.currentView;
+            }
+          });
         }
       });
     }
@@ -2288,6 +2631,11 @@
         const modId = tabBtn.getAttribute('data-bottom-module');
         const mod = MODULES[modId];
         if (!mod) return;
+
+        if (modId === 'inicio') {
+          navigateToView('inicio-alertas', { collapseToBase: true });
+          return;
+        }
 
         const currentMod = VIEWS[state.currentView] ? VIEWS[state.currentView].module : '';
         // Si ya está en ese módulo, lleva a su vista principal; si viene de otro, restaura su última subvista
@@ -2370,6 +2718,7 @@
       state.currentParams = getCurrentViewParams(fallbackView);
       if (!historyInitialized) {
         historySeq = 0;
+        historySteps = 0;
         safeReplaceState(
           createHistoryState(fallbackView, state.currentParams, null, 0, 0),
           buildHashForView(fallbackView, state.currentParams)

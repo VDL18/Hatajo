@@ -592,12 +592,14 @@
   }
 
   function findActiveDuplicateByChapeta(chapeta, excludeId = null) {
-    const target = normalizeSearchText(chapeta);
+    const target = DB.normalizeChapeta(chapeta);
     if (!target) return null;
     return state.animals.find((a) => (
+      a &&
+      !a.deleted &&
       a.estado === 'Activo' &&
       a.id !== excludeId &&
-      normalizeSearchText(a.chapeta) === target
+      DB.normalizeChapeta(a.chapeta) === target
     )) || null;
   }
 
@@ -1625,7 +1627,7 @@
     const maleOptions = state.animals.filter((a) => a.sexo === 'Macho' && a.id !== state.editingAnimalId);
 
     const dup = state.duplicateWarningAnimal || findActiveDuplicateByChapeta(d.chapeta, state.editingAnimalId);
-    const dupConfirmed = dup && normalizeSearchText(state.duplicateConfirmedChapeta) === normalizeSearchText(d.chapeta);
+    const dupConfirmed = Boolean(dup && DB.normalizeChapeta(state.duplicateConfirmedChapeta) === DB.normalizeChapeta(d.chapeta));
 
     return `
       <header class="view-header hato-header-row">
@@ -2887,7 +2889,7 @@
       box.innerHTML = '';
       return;
     }
-    const confirmed = normalizeSearchText(state.duplicateConfirmedChapeta) === normalizeSearchText(state.formDraft.chapeta);
+    const confirmed = DB.normalizeChapeta(state.duplicateConfirmedChapeta) === DB.normalizeChapeta(state.formDraft.chapeta);
     box.innerHTML = `
       <div class="warning-box" role="alert">
         <strong>Aviso: chapeta ya registrada en activos</strong>
@@ -2995,7 +2997,7 @@
 
     // Verificar chapeta duplicada en activos
     const dup = findActiveDuplicateByChapeta(chapeta, state.editingAnimalId);
-    const dupConfirmed = dup && normalizeSearchText(state.duplicateConfirmedChapeta) === normalizeSearchText(chapeta);
+    const dupConfirmed = Boolean(dup && DB.normalizeChapeta(state.duplicateConfirmedChapeta) === DB.normalizeChapeta(chapeta));
     if (dup && !dupConfirmed) {
       state.duplicateWarningAnimal = dup;
       const confirmBox = document.getElementById('dup-confirm-box');
@@ -3260,7 +3262,7 @@
     if (chapInput) {
       chapInput.addEventListener('input', () => {
         state.formDraft.chapeta = chapInput.value;
-        if (normalizeSearchText(state.duplicateConfirmedChapeta) !== normalizeSearchText(chapInput.value)) {
+        if (DB.normalizeChapeta(state.duplicateConfirmedChapeta) !== DB.normalizeChapeta(chapInput.value)) {
           state.duplicateConfirmedChapeta = '';
         }
         refreshDuplicateWarningDOM();
@@ -3400,7 +3402,7 @@
       if (e.target.closest('#btn-confirm-dup-save')) {
         if (state.isSavingAnimal) return;
         syncDraftFromFormDOM();
-        state.duplicateConfirmedChapeta = state.formDraft.chapeta;
+        state.duplicateConfirmedChapeta = DB.normalizeChapeta(state.formDraft.chapeta);
         handleSaveAnimalForm(new Event('submit', { cancelable: true }));
         return;
       }
@@ -3414,13 +3416,10 @@
       }
 
       if (e.target.closest('[data-action="cancel-edit"]')) {
-        const doCancel = (meta) => {
+        const doCancel = () => {
           const returnId = state.editingAnimalId;
           const returnView = state.fichaReturnView || 'hato-lista';
-          const navOpts = {
-            replace: true,
-            hadPushedModalHistory: Boolean(meta && meta.hadPushedModalHistory)
-          };
+          const navOpts = { replace: true, skipDirtyCheck: true };
           discardFormChanges();
           if (returnId) {
             setSelectedAnimalId(returnId, returnView);
@@ -3433,6 +3432,7 @@
         if (isFormDirty() && typeof host.openConfirmModal === 'function') {
           host.openConfirmModal({
             pushHistory: true,
+            unwindBeforeLeave: true,
             message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
             stayLabel: 'Seguir editando',
             leaveLabel: 'Salir sin guardar',

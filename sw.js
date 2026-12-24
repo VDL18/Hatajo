@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'control-ganadero-static-v2.7.1';
+const CACHE_VERSION = 'control-ganadero-static-v2.7.2';
 
 const STATIC_ASSETS = [
   './',
@@ -25,7 +25,20 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_VERSION)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          STATIC_ASSETS.map((url) =>
+            fetch(new Request(url, { cache: 'reload' })).then((response) => {
+              if (!response || !response.ok) {
+                throw new Error(
+                  `Error precargando recurso estático "${url}" (HTTP ${response ? response.status : 'sin respuesta'})`
+                );
+              }
+              return cache.put(url, response);
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
