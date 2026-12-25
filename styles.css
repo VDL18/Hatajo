@@ -4758,3 +4758,401 @@ select.form-input option,
   }
 }
 
+/* ==========================================================================
+   Palpación masiva, FPP editable, Partos enriquecidos y Modal de cría
+   Solo variables CSS de los 4 temas · Cómodo con una mano en móvil
+   ========================================================================== */
+
+.repro-action-bar--4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form-hint.is-error {
+  color: var(--danger-text);
+  font-weight: 700;
+}
+
+.form-input--compact {
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+}
+
+.repro-diag-prenada-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+}
+
+.repro-diag-service-box {
+  margin-bottom: 6px;
+}
+
+.repro-service-match {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--ok-soft);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-text);
+  font-size: 0.84rem;
+}
+
+.repro-service-match__check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  line-height: 1.35;
+}
+
+.repro-service-match__check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-primary);
+}
+
+.repro-age-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.repro-unit-toggle {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.repro-unit-btn {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.repro-unit-btn.is-active {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+}
+
+.repro-preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.repro-preset-row--compact {
+  margin-bottom: 8px;
+}
+
+.repro-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.repro-preset-btn span {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.15;
+}
+
+.repro-preset-btn.is-active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-soft-text);
+}
+
+.repro-preset-btn.is-active span {
+  color: var(--accent-soft-text);
+}
+
+.repro-fpp-preview {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.repro-fpp-preview-sub {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.repro-scope-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.repro-scope-row .repro-unit-btn {
+  min-height: 42px;
+  text-align: center;
+}
+
+.repro-bulk-panel {
+  padding: 12px;
+}
+
+.repro-bulk-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.repro-bulk-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.repro-bulk-row {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface);
+}
+
+.repro-bulk-row.is-marked--prenada {
+  border-color: var(--ok-primary);
+  background-color: var(--ok-soft);
+}
+
+.repro-bulk-row.is-marked--vacia {
+  border-color: var(--border-strong);
+  background-color: var(--bg-subtle);
+}
+
+.repro-bulk-row.is-marked--dudosa {
+  border-color: var(--warn-border);
+  background-color: var(--earth-soft);
+}
+
+.repro-bulk-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.96rem;
+  color: var(--text-primary);
+}
+
+.repro-bulk-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.repro-state-badge--xs {
+  padding: 2px 8px;
+  font-size: 0.7rem;
+}
+
+.repro-bulk-btns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.repro-bulk-btn {
+  min-height: 44px;
+  padding: 6px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.repro-bulk-btn--prenada.is-active {
+  background-color: var(--ok-primary);
+  border-color: var(--ok-primary);
+  color: var(--text-inverse);
+}
+
+.repro-bulk-btn--vacia.is-active {
+  background-color: var(--border-ink);
+  border-color: var(--border-ink);
+  color: var(--text-inverse);
+}
+
+.repro-bulk-btn--dudosa.is-active {
+  background-color: var(--earth-primary);
+  border-color: var(--earth-primary);
+  color: var(--earth-on-primary);
+}
+
+.repro-bulk-detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.repro-bulk-detail__inner {
+  display: grid;
+  gap: 6px;
+}
+
+.repro-bulk-age-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.repro-bulk-fpp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.repro-bulk-footer {
+  position: sticky;
+  bottom: 0;
+  margin-top: 12px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+.repro-bulk-summary {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.repro-post-parto-banner {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--ok-soft);
+  border: 1.5px solid var(--ok-border);
+  color: var(--ok-text);
+}
+
+.repro-parto-calf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.repro-preg-summary {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--ok-soft);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-text);
+}
+
+.repro-preg-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.repro-preg-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.repro-preg-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.repro-preg-window {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ok-text);
+}
+
+.repro-preg-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.repro-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background-color: var(--backdrop-color);
+}
+
+.repro-modal-dialog {
+  width: 100%;
+  max-width: 480px;
+  max-height: 92vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-drawer);
+}
+
+.repro-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.repro-modal-body {
+  display: block;
+}

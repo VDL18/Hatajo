@@ -3993,13 +3993,30 @@
     if (isLightboxOpen()) {
       closeLightbox({ fromPopState: true });
     }
+    if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.closeCalfModal === 'function') {
+      global.CG_REPRODUCCION.closeCalfModal({ silent: true, fromPopState: true });
+    }
     state.activeView = null;
     releaseFichaPhotos();
     FOTOS.revokeAll();
   }
 
   function hasUnsavedChanges() {
+    if (
+      global.CG_REPRODUCCION &&
+      typeof global.CG_REPRODUCCION.hasCalfModalUnsavedChanges === 'function' &&
+      global.CG_REPRODUCCION.hasCalfModalUnsavedChanges()
+    ) {
+      return true;
+    }
     return Boolean(state.activeView === 'hato-nuevo' && isFormDirty());
+  }
+
+  function discardAllUnsavedChanges() {
+    if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.discardCalfModalChanges === 'function') {
+      global.CG_REPRODUCCION.discardCalfModalChanges();
+    }
+    discardFormChanges();
   }
 
   function onBeforeEnter(viewName, _params, options = {}) {
@@ -4032,11 +4049,13 @@
     bindViewEvents,
     teardown,
     hasUnsavedChanges,
-    discardUnsavedChanges: discardFormChanges,
+    discardUnsavedChanges: discardAllUnsavedChanges,
     onBeforeEnter,
     onAfterDataSync: reloadFromDB,
     bootstrap: ensureSeededAndLoaded,
     DEFAULT_LOTES,
+    BREED_OPTIONS,
+    CATEGORIES_BY_SEX,
     init,
     ensureSeededAndLoaded,
     reloadFromDB,
@@ -4050,6 +4069,7 @@
     getAnimals: () => state.animals.slice(),
     getAnimalById: (id) => state.animalsById.get(id) || null,
     getEffectiveLotes,
+    getUltimoHierro: () => state.ultimoHierro,
     getEditingAnimalId,
     hasFormDraft,
     isFormDirty,

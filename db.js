@@ -1798,6 +1798,346 @@
     });
   }
 
+  /**
+   * Valida formato de fecha calendario local YYYY-MM-DD sin usar new Date('YYYY-MM-DD').
+   */
+  function isValidCalendarDateString(val) {
+    if (typeof val !== 'string') return false;
+    const match = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return false;
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const dt = new Date(y, m - 1, d);
+    return (
+      !Number.isNaN(dt.getTime()) &&
+      dt.getFullYear() === y &&
+      dt.getMonth() === m - 1 &&
+      dt.getDate() === d
+    );
+  }
+
+  /**
+   * Guarda múltiples diagnósticos reproductivos en UNA sola transacción readwrite sobre 'reproduccion'.
+   * No ejecuta awaits externos dentro de la transacción.
+   */
+  async function saveBulkDiagnosticos(records) {
+    if (!Array.isArray(records)) {
+      throw new Error('saveBulkDiagnosticos requiere una lista (array) de diagnósticos.');
+    }
+    if (records.length === 0) {
+      return [];
+    }
+
+    const nowISO = new Date().toISOString();
+    const validResultados = new Set(['prenada', 'vacia', 'dudosa']);
+    const normalizedItems = records.map((rec, idx) => {
+      if (!isPlainObject(rec)) {
+        throw new Error(`Diagnóstico inválido en posición ${idx + 1}.`);
+      }
+      const animalId = typeof rec.animal_id === 'string' ? rec.animal_id.trim() : '';
+      if (!animalId) {
+        throw new Error(`Diagnóstico en posición ${idx + 1}: falta animal_id.`);
+      }
+      const fecha = typeof rec.fecha === 'string' ? rec.fecha.trim() : '';
+      if (!isValidCalendarDateString(fecha)) {
+        throw new Error(`Diagnóstico en posición ${idx + 1}: fecha inválida (YYYY-MM-DD).`);
+      }
+      const metodo = rec.metodo === 'palpacion' ? 'palpacion' : (rec.metodo === 'eco' ? 'eco' : '');
+      if (!metodo) {
+        throw new Error(`Diagnóstico en posición ${idx + 1}: método inválido.`);
+      }
+      const resultado = typeof rec.resultado === 'string' ? rec.resultado.trim() : '';
+      if (!validResultados.has(resultado)) {
+        throw new Error(`Diagnóstico en posición ${idx + 1}: resultado inválido.`);
+      }
+
+      let diasGestacion = null;
+      let fechaConcepcionEstimada = '';
+      let servicioId = null;
+      let servicioTipo = '';
+      let diasGestacionRaza = null;
+      let fpp = '';
+
+      if (resultado === 'prenada') {
+        if (rec.dias_gestacion !== null && rec.dias_gestacion !== '' && typeof rec.dias_gestacion !== 'undefined') {
+          const parsedDias = Number(rec.dias_gestacion);
+          if (!Number.isFinite(parsedDias) || !Number.isInteger(parsedDias) || parsedDias < 1 || parsedDias > 320) {
+            throw new Error(`Diagnóstico en posición ${idx + 1}: días de gestación fuera de rango (1..320).`);
+          }
+          diasGestacion = parsedDias;
+        }
+        const rawConc = typeof rec.fecha_concepcion_estimada === 'string' ? rec.fecha_concepcion_estimada.trim() : '';
+        if (rawConc) {
+          if (!isValidCalendarDateString(rawConc)) {
+            throw new Error(`Diagnóstico en posición ${idx + 1}: fecha de concepción inválida (YYYY-MM-DD).`);
+          }
+          fechaConcepcionEstimada = rawConc;
+        }
+        if (typeof rec.servicio_id === 'string' && rec.servicio_id.trim() !== '') {
+          servicioId = rec.servicio_id.trim();
+        }
+        if (rec.servicio_tipo === 'ia' || rec.servicio_tipo === 'repaso_toro') {
+          servicioTipo = rec.servicio_tipo;
+        }
+        if (rec.dias_gestacion_raza !== null && rec.dias_gestacion_raza !== '' && typeof rec.dias_gestacion_raza !== 'undefined') {
+          const parsedRaza = Number(rec.dias_gestacion_raza);
+          if (Number.isFinite(parsedRaza) && Number.isInteger(parsedRaza) && parsedRaza >= 1) {
+            diasGestacionRaza = parsedRaza;
+          }
+        }
+        const rawFpp = typeof rec.fpp === 'string' ? rec.fpp.trim() : '';
+        if (rawFpp) {
+          if (!isValidCalendarDateString(rawFpp)) {
+            throw new Error(`Diagnóstico en posición ${idx + 1}: FPP inválida (YYYY-MM-DD).`);
+          }
+          fpp = rawFpp;
+        }
+      }
+
+      return {
+        id: (typeof rec.id === 'string' && rec.id.trim() !== '') ? rec.id.trim() : generateUUIDv4(),
+        tipo: 'diagnostico',
+        animal_id: animalId,
+        fecha,
+        metodo,
+        resultado,
+        dias_gestacion: diasGestacion,
+        fecha_concepcion_estimada: fechaConcepcionEstimada,
+        servicio_id: servicioId,
+        servicio_tipo: servicioTipo,
+        dias_gestacion_raza: diasGestacionRaza,
+        fpp,
+        notas: String(rec.notas || '').trim(),
+        created_at: isValidISODate(rec.created_at) ? rec.created_at : nowISO,
+        updated_at: nowISO,
+        deleted: false
+      };
+    });
+
+    const db = await openDB();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('reproduccion', 'readwrite');
+      const store = tx.objectStore('reproduccion');
+      let lastError = null;
+      let rejected = false;
+
+      const rejectOnce = (err) => {
+        if (rejected) return;
+        rejected = true;
+        reject(err);
+      };
+
+      try {
+        normalizedItems.forEach((item) => {
+          store.put(item);
+        });
+      } catch (err) {
+        lastError = err;
+        try {
+          tx.abort();
+        } catch (_abortErr) { /* noop */ }
+        rejectOnce(err);
+        return;
+      }
+
+      tx.onerror = (event) => {
+        if (event && event.target && event.target.error) {
+          lastError = event.target.error;
+        } else if (tx.error) {
+          lastError = tx.error;
+        }
+      };
+
+      tx.onabort = () => {
+        if (lastError) {
+          rejectOnce(lastError);
+          return;
+        }
+        const msg = tx.error && tx.error.message ? tx.error.message : 'transacción revertida';
+        rejectOnce(new Error(`No se pudo guardar la jornada de palpación: ${msg}`));
+      };
+
+      tx.oncomplete = () => {
+        resolve(normalizedItems);
+      };
+    });
+  }
+
+  /**
+   * Crea la ficha de una cría en 'animales' y actualiza 'crias_ids' en el registro 'parto'
+   * dentro de UNA sola transacción readwrite sobre ['animales', 'reproduccion'].
+   * Valida límite de crías del parto y chapeta única en animales activos.
+   */
+  async function createCalfFromCalving(partoId, calfData) {
+    const cleanPartoId = typeof partoId === 'string' ? partoId.trim() : '';
+    if (!cleanPartoId) {
+      const err = new Error('Se requiere el identificador del parto para crear la cría.');
+      err.code = 'PARTO_REQUIRED';
+      throw err;
+    }
+    if (!isPlainObject(calfData)) {
+      throw new Error('Los datos de la cría deben ser un objeto válido.');
+    }
+
+    const chapeta = String(calfData.chapeta || '').trim();
+    if (!chapeta) {
+      const err = new Error('La chapeta de la cría es obligatoria.');
+      err.code = 'CHAPETA_REQUIRED';
+      throw err;
+    }
+
+    const targetChapetaNorm = normalizeChapeta(chapeta);
+    const sexo = calfData.sexo === 'Macho' ? 'Macho' : 'Hembra';
+    const allowedCats = sexo === 'Macho'
+      ? ['Ternero', 'Novillo', 'Toro']
+      : ['Vaca', 'Novilla', 'Ternera'];
+    const categoria = allowedCats.includes(calfData.categoria)
+      ? calfData.categoria
+      : (sexo === 'Macho' ? 'Ternero' : 'Ternera');
+
+    const db = await openDB();
+    const nowISO = new Date().toISOString();
+    const calfId = generateUUIDv4();
+
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(['animales', 'reproduccion'], 'readwrite');
+      const animalesStore = tx.objectStore('animales');
+      const reproStore = tx.objectStore('reproduccion');
+      let savedCalf = null;
+      let updatedParto = null;
+      let lastError = null;
+      let rejected = false;
+
+      const rejectOnce = (err) => {
+        if (rejected) return;
+        rejected = true;
+        reject(err);
+      };
+
+      const abortWith = (err) => {
+        lastError = err;
+        try {
+          tx.abort();
+        } catch (_abortErr) { /* noop */ }
+        rejectOnce(err);
+      };
+
+      try {
+        const getPartoReq = reproStore.get(cleanPartoId);
+        getPartoReq.onsuccess = () => {
+          const parto = getPartoReq.result || null;
+          if (!parto || parto.deleted === true || parto.tipo !== 'parto') {
+            const err = new Error('El registro de parto no existe o fue eliminado.');
+            err.code = 'CALVING_NOT_FOUND';
+            abortWith(err);
+            return;
+          }
+
+          if (parto.resultado === 'muerta') {
+            const err = new Error('No se pueden crear fichas de cría para un parto registrado como cría muerta.');
+            err.code = 'CALVING_STILLBIRTH';
+            abortWith(err);
+            return;
+          }
+
+          const maxCrias = parto.resultado === 'mellizos' ? 2 : 1;
+          const existingCriasIds = Array.isArray(parto.crias_ids)
+            ? parto.crias_ids.filter((id) => typeof id === 'string' && id.trim() !== '')
+            : [];
+
+          if (existingCriasIds.length >= maxCrias) {
+            const err = new Error('Este parto ya alcanzó el máximo de fichas de cría permitidas.');
+            err.code = 'CALVING_LIMIT_REACHED';
+            abortWith(err);
+            return;
+          }
+
+          const getAnimalsReq = animalesStore.getAll();
+          getAnimalsReq.onsuccess = () => {
+            const allAnimals = Array.isArray(getAnimalsReq.result) ? getAnimalsReq.result : [];
+            const dup = allAnimals.find((a) => {
+              if (!a || a.deleted === true) return false;
+              const est = typeof a.estado === 'string' ? a.estado.trim() : '';
+              if (est !== '' && est !== 'Activo') return false;
+              return normalizeChapeta(a.chapeta) === targetChapetaNorm;
+            }) || null;
+
+            if (dup) {
+              const dupErr = new Error(
+                `Ya existe un animal activo con la chapeta "#${dup.chapeta}"${dup.nombre ? ` (${dup.nombre})` : ''}. Use una chapeta distinta.`
+              );
+              dupErr.code = 'DUPLICATE_CHAPETA';
+              dupErr.duplicateAnimal = {
+                id: dup.id,
+                chapeta: dup.chapeta,
+                nombre: dup.nombre || ''
+              };
+              abortWith(dupErr);
+              return;
+            }
+
+            savedCalf = {
+              id: calfId,
+              chapeta,
+              nombre: String(calfData.nombre || '').trim(),
+              sexo,
+              categoria,
+              raza: String(calfData.raza || '').trim(),
+              fecha_nacimiento: String(calfData.fecha_nacimiento || parto.fecha || '').trim(),
+              hierro: String(calfData.hierro || '').trim(),
+              lote: String(calfData.lote || '').trim(),
+              madre_id: String(calfData.madre_id || '').trim(),
+              madre: String(calfData.madre || '').trim(),
+              padre_id: String(calfData.padre_id || '').trim(),
+              padre: String(calfData.padre || '').trim(),
+              estado: 'Activo',
+              observaciones: String(calfData.observaciones || '').trim(),
+              created_at: nowISO,
+              updated_at: nowISO,
+              deleted: false
+            };
+
+            updatedParto = Object.assign({}, parto, {
+              crias_ids: existingCriasIds.concat([calfId]),
+              created_at: isValidISODate(parto.created_at) ? parto.created_at : nowISO,
+              updated_at: nowISO,
+              deleted: false
+            });
+
+            animalesStore.put(savedCalf);
+            reproStore.put(updatedParto);
+          };
+        };
+      } catch (err) {
+        abortWith(err);
+        return;
+      }
+
+      tx.onerror = (event) => {
+        if (event && event.target && event.target.error) {
+          lastError = event.target.error;
+        } else if (tx.error) {
+          lastError = tx.error;
+        }
+      };
+
+      tx.onabort = () => {
+        if (lastError) {
+          rejectOnce(lastError);
+          return;
+        }
+        const msg = tx.error && tx.error.message ? tx.error.message : 'transacción revertida';
+        rejectOnce(new Error(`No se pudo crear la ficha de la cría: ${msg}`));
+      };
+
+      tx.oncomplete = () => {
+        resolve({ animal: savedCalf, parto: updatedParto });
+      };
+    });
+  }
+
   global.CG_DB = Object.freeze({
     DB_NAME,
     DB_VERSION,
@@ -1819,6 +2159,8 @@
     saveAnimalWithPhotos,
     saveIAWithStrawMovement,
     softDeleteIAWithStrawMovement,
+    saveBulkDiagnosticos,
+    createCalfFromCalving,
     getConfigValue,
     setConfigValue,
     DEFAULT_REPRO_CONFIG,
