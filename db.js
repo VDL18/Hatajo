@@ -1607,43 +1607,76 @@
             }
           }
 
-          savedIA = Object.assign({}, iaRecord, {
-            id: iaId,
-            tipo: 'ia',
-            animal_id: String(iaRecord.animal_id || '').trim(),
-            fecha: String(iaRecord.fecha || '').trim(),
-            lote_pajilla_id: loteId,
-            movimiento_pajilla_id: movId,
-            pajillas_usadas: pajillasUsadas,
-            inseminador: String(iaRecord.inseminador || '').trim(),
-            condicion_corporal: condicionCorporal,
-            notas: String(iaRecord.notas || '').trim(),
-            toro_nombre: String(iaRecord.toro_nombre || lote.toro_nombre || '').trim(),
-            toro_codigo: String(iaRecord.toro_codigo || lote.toro_codigo || '').trim(),
-            toro_raza: String(iaRecord.toro_raza || lote.raza || '').trim(),
-            celo_id: iaRecord.celo_id ? String(iaRecord.celo_id).trim() : null,
-            created_at: isValidISODate(iaRecord.created_at) ? iaRecord.created_at : nowISO,
-            updated_at: nowISO,
-            deleted: false
-          });
+          const protocoloIatfId = (typeof iaRecord.protocolo_iatf_id === 'string' && iaRecord.protocolo_iatf_id.trim() !== '')
+            ? iaRecord.protocolo_iatf_id.trim()
+            : null;
+          const animalId = String(iaRecord.animal_id || '').trim();
 
-          savedMov = {
-            id: movId,
-            tipo: 'movimiento_pajilla',
-            lote_id: loteId,
-            subtipo: 'ia',
-            cantidad: -pajillasUsadas,
-            fecha: savedIA.fecha,
-            reproduccion_id: iaId,
-            motivo: String((movementMeta && movementMeta.motivo) || '').trim(),
-            created_at: nowISO,
-            updated_at: nowISO,
-            deleted: false
+          const commitIAAndMovement = () => {
+            savedIA = Object.assign({}, iaRecord, {
+              id: iaId,
+              tipo: 'ia',
+              animal_id: animalId,
+              fecha: String(iaRecord.fecha || '').trim(),
+              lote_pajilla_id: loteId,
+              movimiento_pajilla_id: movId,
+              pajillas_usadas: pajillasUsadas,
+              inseminador: String(iaRecord.inseminador || '').trim(),
+              condicion_corporal: condicionCorporal,
+              notas: String(iaRecord.notas || '').trim(),
+              toro_nombre: String(iaRecord.toro_nombre || lote.toro_nombre || '').trim(),
+              toro_codigo: String(iaRecord.toro_codigo || lote.toro_codigo || '').trim(),
+              toro_raza: String(iaRecord.toro_raza || lote.raza || '').trim(),
+              celo_id: iaRecord.celo_id ? String(iaRecord.celo_id).trim() : null,
+              protocolo_iatf_id: protocoloIatfId,
+              created_at: isValidISODate(iaRecord.created_at) ? iaRecord.created_at : nowISO,
+              updated_at: nowISO,
+              deleted: false
+            });
+
+            savedMov = {
+              id: movId,
+              tipo: 'movimiento_pajilla',
+              lote_id: loteId,
+              subtipo: 'ia',
+              cantidad: -pajillasUsadas,
+              fecha: savedIA.fecha,
+              reproduccion_id: iaId,
+              motivo: String((movementMeta && movementMeta.motivo) || '').trim(),
+              created_at: nowISO,
+              updated_at: nowISO,
+              deleted: false
+            };
+
+            resultingStock = currentStock - pajillasUsadas;
+            reproStore.put(savedIA);
+            termoStore.put(savedMov);
           };
 
-          resultingStock = currentStock - pajillasUsadas;
-          reproStore.put(savedIA);
-          termoStore.put(savedMov);
+          if (protocoloIatfId && movementMeta && movementMeta.preventDuplicateInProtocol === true) {
+            const animalIdx = reproStore.index('animal_id');
+            const byAnimalReq = animalIdx.getAll(animalId);
+            byAnimalReq.onsuccess = () => {
+              const existingRows = Array.isArray(byAnimalReq.result) ? byAnimalReq.result : [];
+              const duplicate = existingRows.find((r) => (
+                r &&
+                r.deleted !== true &&
+                r.tipo === 'ia' &&
+                r.id !== iaId &&
+                r.protocolo_iatf_id === protocoloIatfId
+              ));
+              if (duplicate) {
+                const dupErr = new Error('Esta hembra ya tiene una inseminación registrada en este protocolo IATF.');
+                dupErr.code = 'ALREADY_INSEMINATED_IN_PROTOCOL';
+                abortWith(dupErr);
+                return;
+              }
+              commitIAAndMovement();
+            };
+            return;
+          }
+
+          commitIAAndMovement();
         };
       } catch (err) {
         abortWith(err);

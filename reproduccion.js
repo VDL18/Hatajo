@@ -16,6 +16,16 @@
     throw new Error('El módulo de termo (CG_TERMO) no está disponible para Reproducción.');
   }
 
+  const ANALYTICS = global.CG_REPRO_ANALYTICS;
+  if (!ANALYTICS) {
+    throw new Error('El módulo de cálculos reproductivos (CG_REPRO_ANALYTICS) no está disponible para Reproducción.');
+  }
+
+  const IATF = global.CG_IATF;
+  if (!IATF) {
+    throw new Error('El módulo de protocolos IATF (CG_IATF) no está disponible para Reproducción.');
+  }
+
   /* ========================================================================
      Constantes de Dominio
      ======================================================================== */
@@ -47,7 +57,8 @@
     REPASO: 'repaso_toro',
     DIAGNOSTICO: 'diagnostico',
     PARTO: 'parto',
-    ABORTO: 'aborto'
+    ABORTO: 'aborto',
+    PROTOCOLO_IATF: 'protocolo_iatf'
   });
 
   const SIGNOS_CELO = Object.freeze([
@@ -159,6 +170,11 @@
     // Seguimiento post-parto y modal de cría
     recentPartoId: null,
     calfModal: null,
+
+    // Indicadores reproductivos (KPIs)
+    kpisOpen: false,
+    kpiPeriod: '90d',
+    kpiLote: 'Todos',
 
     // Avisos transitorios
     notice: ''
@@ -1952,6 +1968,9 @@
     if (state.activeTab === 'termo' && typeof TERMO.hasUnsavedChanges === 'function' && TERMO.hasUnsavedChanges()) {
       return true;
     }
+    if (state.activePanel === 'iatf-form' || state.activePanel === 'iatf-exec') {
+      return Boolean(IATF.hasUnsavedChanges(state.activePanel));
+    }
     if (!state.activePanel || !state.formDraft) return false;
     if (state.activePanel === 'palp-masiva') {
       return Boolean(state.formDraft.entries && Object.keys(state.formDraft.entries).length > 0);
@@ -1962,6 +1981,7 @@
 
   function discardUnsavedChanges() {
     discardCalfModalChanges();
+    IATF.discardUnsavedChanges();
     state.activePanel = null;
     state.closingRepasoId = null;
     state.formDraft = null;
@@ -1998,6 +2018,9 @@
 
   function closeActivePanel(options = {}) {
     const returnAnimalId = options.returnToFicha !== false ? state.quickReturnAnimalId : null;
+    if (state.activePanel === 'iatf-form' || state.activePanel === 'iatf-exec') {
+      IATF.discardUnsavedChanges();
+    }
     state.activePanel = null;
     state.closingRepasoId = null;
     state.formDraft = null;
@@ -2064,8 +2087,28 @@
     state.formError = '';
     state.notice = '';
     state.femalePickerQuery = '';
-    state.formDraft = createDraftForPanel(panel, options);
-    state.formInitialSnapshot = buildSnapshot(panel, state.formDraft);
+
+    if (panel === 'iatf-form') {
+      IATF.createDraft();
+      state.formDraft = null;
+      state.formInitialSnapshot = '';
+    } else if (panel === 'iatf-exec') {
+      const ex = IATF.initExecState(
+        options.protocoloId || '',
+        typeof options.stepIndex === 'number' ? options.stepIndex : null
+      );
+      if (!ex) {
+        state.activePanel = null;
+        return;
+      }
+      state.formDraft = null;
+      state.formInitialSnapshot = '';
+    } else {
+      IATF.discardUnsavedChanges();
+      state.formDraft = createDraftForPanel(panel, options);
+      state.formInitialSnapshot = buildSnapshot(panel, state.formDraft);
+    }
+
     state.quickReturnAnimalId = isQuick ? (options.returnAnimalId || null) : null;
 
     if (!isQuick && typeof host.pushOverlay === 'function') {
@@ -2089,7 +2132,9 @@
         'diag-form': 'repro-female-search',
         'palp-masiva': 'repro-bulk-lote',
         'parto-aborto-form': 'repro-female-search',
-        'config-form': 'repro-cfg-puerperio'
+        'config-form': 'repro-cfg-puerperio',
+        'iatf-form': 'iatf-nombre',
+        'iatf-exec': 'iatf-exec-search'
       };
       const el = document.getElementById(targetIds[state.activePanel] || '');
       if (el && typeof el.focus === 'function') {
@@ -2171,123 +2216,18 @@
      ======================================================================== */
 
   function buildAgendaData() {
-    const today = getTodayLocalISO();
-    const nowFranja = getCurrentLocalFranja();
-    const females = getActiveFemales();
-
-    const ampmItems = [];
-    const retornoItems = [];
-    const diagItems = [];
-
-    females.forEach((f) => {
-      const derived = deriveFemaleReproState(f.id, state.records, state.reproConfig, today, nowFranja);
-
-      if (derived.estado === 'en_celo' && derived.celoAbierto && derived.ventanaAmPm) {
-        if (derived.ventanaAmPm.status === 'activa' || derived.ventanaAmPm.status === 'vencida') {
-          ampmItems.push({
-            animal: f,
-            celo: derived.celoAbierto,
-            ventana: derived.ventanaAmPm
-          });
-        }
-      }
-
-      if (derived.enVentanaRetorno && derived.ultimaIaActiva) {
-        retornoItems.push({
-          animal: f,
-          ia: derived.ultimaIaActiva,
-          dias: derived.diasRetorno,
-          esDia21: derived.esDia21
-        });
-      }
-
-      if (derived.pendienteDiagnostico && derived.pendienteRef) {
-        diagItems.push({
-          animal: f,
-          ref: derived.pendienteRef,
-          listaEco: derived.listaEco,
-          listaPalp: derived.listaPalp,
-          estadoLabel: derived.estadoLabel
-        });
-      }
+    return ANALYTICS.buildUnifiedReproAgenda({
+      animals: state.animals,
+      reproRecords: state.records,
+      reproConfig: state.reproConfig,
+      termoLotes: getTermoLotes(),
+      termoMovimientos: getTermoMovimientos(),
+      termoNitrogeno: getTermoNitrogeno(),
+      todayISO: getTodayLocalISO(),
+      nowFranja: getCurrentLocalFranja(),
+      deriveFemaleReproState,
+      TERMO
     });
-
-    ampmItems.sort((a, b) => {
-      if (a.ventana.status !== b.ventana.status) return a.ventana.status === 'vencida' ? -1 : 1;
-      return String(a.ventana.targetFecha).localeCompare(String(b.ventana.targetFecha));
-    });
-    retornoItems.sort((a, b) => {
-      if (a.esDia21 !== b.esDia21) return a.esDia21 ? -1 : 1;
-      return Math.abs(a.dias - 21) - Math.abs(b.dias - 21);
-    });
-    diagItems.sort((a, b) => b.ref.days - a.ref.days);
-
-    // Alertas del termo
-    const termoAlerts = [];
-    const nitroAnalysis = TERMO.analyzeNitrogeno(getTermoNitrogeno(), state.reproConfig, today);
-    if (nitroAnalysis.vacuumAlarmActive) {
-      termoAlerts.push({
-        level: 'danger',
-        title: 'Posible pérdida de vacío en el termo',
-        desc: 'Revise físicamente y registre nueva lectura con regla.'
-      });
-    }
-    if (nitroAnalysis.latest && nitroAnalysis.measuredLowAlert) {
-      termoAlerts.push({
-        level: 'danger',
-        title: 'Nivel de nitrógeno en mínimo o inferior',
-        desc: `Última lectura real: ${Number(nitroAnalysis.latest.nivel_cm).toFixed(1)} cm.`
-      });
-    } else if (nitroAnalysis.latest && nitroAnalysis.estimatedLowWarning) {
-      termoAlerts.push({
-        level: 'warn',
-        title: 'Nivel estimado bajo el mínimo',
-        desc: `Estimado actual: ~${Number(nitroAnalysis.estimatedCm).toFixed(1)} cm. Verifique con regla.`
-      });
-    }
-    if (nitroAnalysis.latest && nitroAnalysis.measurementOverdueWarning) {
-      termoAlerts.push({
-        level: 'warn',
-        title: `Medición de nitrógeno vencida (${nitroAnalysis.daysSinceLast} d)`,
-        desc: `Recomendado medir cada ${state.reproConfig.nitrogeno_dias_medicion} días.`
-      });
-    }
-
-    const lotes = getTermoLotes();
-    const movs = getTermoMovimientos();
-    let negativeCount = 0;
-    let emptyCount = 0;
-    let lowCount = 0;
-    lotes.forEach((l) => {
-      const s = TERMO.calculateLoteStock(l, movs);
-      if (s < 0) negativeCount += 1;
-      else if (s === 0) emptyCount += 1;
-      else if (s <= state.reproConfig.stock_bajo_umbral) lowCount += 1;
-    });
-    if (negativeCount > 0) {
-      termoAlerts.push({
-        level: 'danger',
-        title: `${negativeCount} lote(s) con stock negativo`,
-        desc: 'Verifique físicamente la canastilla en Termo.'
-      });
-    }
-    if (lowCount > 0) {
-      termoAlerts.push({
-        level: 'warn',
-        title: `${lowCount} lote(s) con stock bajo`,
-        desc: `Igual o menor a ${state.reproConfig.stock_bajo_umbral} pajillas.`
-      });
-    }
-    if (emptyCount > 0) {
-      termoAlerts.push({
-        level: 'warn',
-        title: `${emptyCount} lote(s) agotado(s)`,
-        desc: 'Sin pajillas disponibles.'
-      });
-    }
-
-    const totalPending = ampmItems.length + retornoItems.length + diagItems.length + termoAlerts.length;
-    return { ampmItems, retornoItems, diagItems, termoAlerts, totalPending };
   }
 
   /* ========================================================================
@@ -2799,7 +2739,14 @@
      ======================================================================== */
 
   function renderActivePanelHTML() {
-    if (!state.activePanel || !state.formDraft) return '';
+    if (!state.activePanel) return '';
+    if (state.activePanel === 'iatf-form') {
+      return IATF.renderCreatePanelHTML();
+    }
+    if (state.activePanel === 'iatf-exec') {
+      return IATF.renderExecPanelHTML();
+    }
+    if (!state.formDraft) return '';
     const d = state.formDraft;
     const today = getTodayLocalISO();
     const lockEval = evaluateCurrentDraftLocks();
@@ -3417,6 +3364,219 @@
      Renderizado de las 3 Pestañas Principales
      ======================================================================== */
 
+  function renderReproKPIsSectionHTML() {
+    const kpis = ANALYTICS.computeReproKPIs({
+      animals: state.animals,
+      reproRecords: state.records,
+      reproConfig: state.reproConfig,
+      periodo: state.kpiPeriod,
+      lote: state.kpiLote,
+      todayISO: getTodayLocalISO(),
+      deriveFemaleReproState
+    });
+    const lotes = ['Todos'].concat(state.lotesList);
+    if (state.kpiLote && state.kpiLote !== 'Todos' && !lotes.includes(state.kpiLote)) {
+      lotes.push(state.kpiLote);
+    }
+    const periodChips = [
+      { id: '90d', label: 'Últimos 90 días' },
+      { id: '365d', label: 'Último año' },
+      { id: 'all', label: 'Todo' }
+    ];
+    const quickRate = kpis.tasaPrenezIA.tasa.displayText;
+
+    if (!state.kpisOpen) {
+      return `
+        <section id="repro-kpis-section" class="field-card repro-kpis-card">
+          <button
+            type="button"
+            class="repro-kpis-toggle"
+            data-kpi-toggle="1"
+            aria-expanded="false"
+            aria-controls="repro-kpis-body"
+          >
+            <div class="repro-kpis-toggle__left">
+              <h3 class="field-card__title" style="margin:0;">Indicadores reproductivos</h3>
+              <p class="form-hint" style="margin:2px 0 0;">
+                ${kpis.fotoActual.total} vientres · Preñez IA: ${esc(quickRate)} · S/C: ${esc(kpis.serviciosPorConcepcion.avgText)}
+              </p>
+            </div>
+            <span class="repro-pill repro-pill--info">Ver KPIs ▼</span>
+          </button>
+        </section>
+      `;
+    }
+
+    const foto = kpis.fotoActual;
+    const ia = kpis.tasaPrenezIA;
+    const sc = kpis.serviciosPorConcepcion;
+    const pa = kpis.partosYAbortos;
+    const partosBreakdown = [`Vivas: ${pa.viva}`, `Muertas: ${pa.muerta}`, `Mellizos: ${pa.mellizos}`];
+    if (pa.sinDetalle > 0) partosBreakdown.push(`Sin detalle: ${pa.sinDetalle}`);
+
+    return `
+      <section id="repro-kpis-section" class="field-card repro-kpis-card">
+        <button
+          type="button"
+          class="repro-kpis-toggle"
+          data-kpi-toggle="1"
+          aria-expanded="true"
+          aria-controls="repro-kpis-body"
+        >
+          <div class="repro-kpis-toggle__left">
+            <h3 class="field-card__title" style="margin:0;">Indicadores reproductivos</h3>
+            <p class="form-hint" style="margin:2px 0 0;">Hembras activas en categorías reproductivas (Vaca y Novilla).</p>
+          </div>
+          <span class="repro-pill repro-pill--muted">Ocultar ▲</span>
+        </button>
+
+        <div id="repro-kpis-body" class="repro-kpis-body">
+          <div class="termo-canastilla-bar" role="group" aria-label="Periodo de indicadores">
+            ${periodChips.map((c) => `
+              <button
+                type="button"
+                class="termo-canastilla-pill${state.kpiPeriod === c.id ? ' is-active' : ''}"
+                data-kpi-period="${esc(c.id)}"
+                aria-pressed="${state.kpiPeriod === c.id ? 'true' : 'false'}"
+              >
+                ${esc(c.label)}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="form-field" style="margin-top:8px;">
+            <label class="form-label" for="repro-kpi-lote">Filtrar por lote</label>
+            <select id="repro-kpi-lote" class="form-input form-input--compact form-select">
+              ${lotes.map((l) => `<option value="${esc(l)}"${state.kpiLote === l ? ' selected' : ''}>${esc(l === 'Todos' ? 'Todos los lotes' : l)}</option>`).join('')}
+            </select>
+          </div>
+
+          <!-- 1. Foto actual de hembras reproductivas activas -->
+          <div class="repro-kpi-block">
+            <h4 class="repro-kpi-subtitle">Foto actual de vientres activos (${foto.total})</h4>
+            <div class="repro-kpi-cards">
+              <div class="repro-kpi-tile repro-kpi-tile--ok">
+                <span class="repro-kpi-tile__label">Preñadas</span>
+                <strong class="repro-kpi-tile__val">${esc(foto.prenadas.pctText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(foto.prenadas.ratioText)}</span>
+              </div>
+              <div class="repro-kpi-tile repro-kpi-tile--info">
+                <span class="repro-kpi-tile__label">Servidas / Repaso</span>
+                <strong class="repro-kpi-tile__val">${esc(foto.servidasEnRepaso.pctText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(foto.servidasEnRepaso.ratioText)}</span>
+              </div>
+              <div class="repro-kpi-tile">
+                <span class="repro-kpi-tile__label">Vacías</span>
+                <strong class="repro-kpi-tile__val">${esc(foto.vacias.pctText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(foto.vacias.ratioText)}</span>
+              </div>
+              <div class="repro-kpi-tile repro-kpi-tile--warn">
+                <span class="repro-kpi-tile__label">Dudosas (no preñ.)</span>
+                <strong class="repro-kpi-tile__val">${esc(foto.dudosas.pctText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(foto.dudosas.ratioText)}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2, 5 y 6. Tasa de preñez IA, S/C, Partos y Abortos -->
+          <div class="repro-kpi-block">
+            <h4 class="repro-kpi-subtitle">Resultados del periodo</h4>
+            <div class="repro-kpi-cards repro-kpi-cards--3">
+              <div class="repro-kpi-tile repro-kpi-tile--ok">
+                <span class="repro-kpi-tile__label">Preñez por IA</span>
+                <strong class="repro-kpi-tile__val">${esc(ia.tasa.pctText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(ia.tasa.ratioText)} eval. · ${ia.pendientes} pend.</span>
+              </div>
+              <div class="repro-kpi-tile repro-kpi-tile--info">
+                <span class="repro-kpi-tile__label">Servicios / concepción</span>
+                <strong class="repro-kpi-tile__val">${esc(sc.avgText)}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(sc.ratioText)}</span>
+              </div>
+              <div class="repro-kpi-tile">
+                <span class="repro-kpi-tile__label">Partos / Abortos</span>
+                <strong class="repro-kpi-tile__val">${pa.totalPartos} / ${pa.totalAbortos}</strong>
+                <span class="repro-kpi-tile__ratio">${esc(partosBreakdown.join(' · '))}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Rendimiento por protocolo IATF -->
+          <div class="repro-kpi-block">
+            <h4 class="repro-kpi-subtitle">Rendimiento por protocolo IATF</h4>
+            ${kpis.porProtocoloIATF.length > 0 ? `
+              <div class="repro-kpi-table-wrap">
+                <table class="repro-kpi-table">
+                  <thead>
+                    <tr>
+                      <th>Protocolo</th>
+                      <th class="num">Insem.</th>
+                      <th class="num">Eval.</th>
+                      <th class="num">Preñ.</th>
+                      <th class="num">%</th>
+                      <th class="num">Pend.</th>
+                      <th class="num">Excl.</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${kpis.porProtocoloIATF.map((p) => `
+                      <tr>
+                        <td>
+                          <strong>${esc(p.nombre)}</strong>
+                          <span class="repro-kpi-subcell">${esc(p.lote && p.lote !== 'Todos' ? p.lote : 'Varios lotes')} · ${esc(formatDateShort(p.fecha))}</span>
+                        </td>
+                        <td class="num">${p.inseminadas}</td>
+                        <td class="num">${p.evaluadas}</td>
+                        <td class="num">${p.prenadas}</td>
+                        <td class="num">${esc(p.tasa.pctText)}</td>
+                        <td class="num">${p.pendientes}</td>
+                        <td class="num">${p.excluidas}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : '<p class="form-hint" style="margin:4px 0 0;">Sin datos de protocolos IATF con inseminaciones en este periodo.</p>'}
+          </div>
+
+          <!-- 4. Rendimiento por toro -->
+          <div class="repro-kpi-block">
+            <h4 class="repro-kpi-subtitle">Rendimiento por toro</h4>
+            ${kpis.porToro.length > 0 ? `
+              <div class="repro-kpi-table-wrap">
+                <table class="repro-kpi-table">
+                  <thead>
+                    <tr>
+                      <th>Toro</th>
+                      <th class="num">IAs</th>
+                      <th class="num">Eval.</th>
+                      <th class="num">Preñ.</th>
+                      <th class="num">%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${kpis.porToro.map((b) => `
+                      <tr class="${b.smallSample ? 'repro-kpi-small-sample' : ''}">
+                        <td>
+                          <strong>${esc(b.toro)}</strong>
+                          ${b.smallSample ? '<span class="repro-pill repro-pill--warn repro-kpi-sample-tag">n&lt;5</span>' : ''}
+                        </td>
+                        <td class="num">${b.ias}</td>
+                        <td class="num">${b.evaluadas}</td>
+                        <td class="num">${b.prenadas}</td>
+                        <td class="num">${esc(b.tasa.pctText)}${b.tasa.den > 0 ? ` (${esc(b.tasa.ratioText)})` : ''}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+              ${kpis.porToro.some((b) => b.smallSample) ? '<p class="form-hint" style="margin:4px 0 0;">Las filas marcadas con <strong>n&lt;5</strong> tienen muestra pequeña (menos de 5 IAs evaluadas).</p>' : ''}
+            ` : '<p class="form-hint" style="margin:4px 0 0;">Sin inseminaciones registradas en este periodo.</p>'}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
   function renderAgendaTabHTML() {
     const agenda = buildAgendaData();
     const emptyAll = agenda.totalPending === 0;
@@ -3434,33 +3594,87 @@
       ${emptyAll ? `
         <div class="field-card empty-state">
           <h3 class="empty-state__title">Todo al día</h3>
-          <p class="empty-state__desc">Cuando registre celos, inseminaciones, repasos o alertas en el termo, aparecerán aquí para actuar con un toque.</p>
+          <p class="empty-state__desc">Cuando registre celos, inseminaciones, protocolos IATF, repasos o alertas en el termo, aparecerán aquí para actuar con un toque.</p>
           <div class="btn-row" style="justify-content:center;">
             <button type="button" class="btn btn--primary btn--sm" data-goto-tab="servicios">Ir a Servicios e IA</button>
           </div>
         </div>
       ` : ''}
 
+      ${agenda.iatfItems.length > 0 ? `
+        <section id="repro-agenda-iatf-card" class="field-card repro-agenda-card">
+          <h3 class="field-card__title">Pasos de protocolos IATF (${agenda.iatfItems.length})</h3>
+          <div class="repro-agenda-list">
+            ${agenda.iatfItems.map((item) => `
+              <button
+                type="button"
+                class="repro-agenda-item${item.bucket === 'overdue' ? ' repro-agenda-item--danger' : ''}"
+                data-agenda-iatf-id="${esc(item.protocoloId)}"
+                data-agenda-iatf-step="${item.stepIndex}"
+              >
+                <div class="repro-agenda-item__body">
+                  <strong>D${item.dia}: ${esc(item.protocolo.nombre || 'Protocolo IATF')}</strong>
+                  <span>${esc(item.titulo)} · ${item.doneCount}/${item.totalCount} hechas · ${esc(formatDateShort(item.scheduledDate))}</span>
+                </div>
+                <span class="repro-pill ${item.bucket === 'overdue' ? 'repro-pill--danger' : (item.bucket === 'today' ? 'repro-pill--warn' : 'repro-pill--info')}">
+                  ${esc(item.statusLabel)}
+                </span>
+              </button>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      ${agenda.partoItems.length > 0 ? `
+        <section id="repro-agenda-partos-card" class="field-card repro-agenda-card">
+          <h3 class="field-card__title">Próximos partos (≤ 15 d) (${agenda.partoItems.length})</h3>
+          <div class="repro-agenda-list">
+            ${agenda.partoItems.map((item) => {
+              const isOver = item.bucket === 'overdue';
+              const isToday = item.bucket === 'today';
+              const pillText = isOver ? `Vencido ${Math.abs(item.diasFaltantes)} d` : (isToday ? 'Hoy' : `En ${item.diasFaltantes} d`);
+              const pillCls = isOver ? 'repro-pill--danger' : (isToday || item.diasFaltantes <= 3 ? 'repro-pill--warn' : 'repro-pill--ok');
+              return `
+                <button
+                  type="button"
+                  class="repro-agenda-item${isOver ? ' repro-agenda-item--danger' : ''}"
+                  data-agenda-parto="${esc(item.animal.id)}"
+                >
+                  <div class="repro-agenda-item__body">
+                    <strong>${esc(formatAnimalLabel(item.animal))}</strong>
+                    <span>FPP ${esc(formatDateDisplay(item.fpp))}${item.animal.lote ? ` · ${esc(item.animal.lote)}` : ''}</span>
+                  </div>
+                  <span class="repro-pill ${pillCls}">${esc(pillText)}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : ''}
+
       ${agenda.ampmItems.length > 0 ? `
         <section class="field-card repro-agenda-card">
           <h3 class="field-card__title">Ventanas AM/PM (${agenda.ampmItems.length})</h3>
           <div class="repro-agenda-list">
-            ${agenda.ampmItems.map((item) => `
-              <button
-                type="button"
-                class="repro-agenda-item${item.ventana.status === 'vencida' ? ' repro-agenda-item--danger' : ''}"
-                data-agenda-ia="${esc(item.animal.id)}"
-                data-agenda-celo-id="${esc(item.celo.id)}"
-              >
-                <div class="repro-agenda-item__body">
-                  <strong>${esc(formatAnimalLabel(item.animal))}</strong>
-                  <span>Celo ${esc(item.celo.franja || 'AM')} (${esc(formatDateShort(item.celo.fecha))}) → IA ${esc(item.ventana.label)}</span>
-                </div>
-                <span class="repro-pill ${item.ventana.status === 'vencida' ? 'repro-pill--danger' : 'repro-pill--warn'}">
-                  ${item.ventana.status === 'vencida' ? 'Vencida' : 'Hoy'}
-                </span>
-              </button>
-            `).join('')}
+            ${agenda.ampmItems.map((item) => {
+              const st = item.ventana.status;
+              const pillCls = st === 'vencida' ? 'repro-pill--danger' : (st === 'activa' ? 'repro-pill--warn' : 'repro-pill--info');
+              const pillTxt = st === 'vencida' ? 'Vencida' : (st === 'activa' ? 'Hoy' : `${item.ventana.targetFranja} mañana`);
+              return `
+                <button
+                  type="button"
+                  class="repro-agenda-item${st === 'vencida' ? ' repro-agenda-item--danger' : ''}"
+                  data-agenda-ia="${esc(item.animal.id)}"
+                  data-agenda-celo-id="${esc(item.celo.id)}"
+                >
+                  <div class="repro-agenda-item__body">
+                    <strong>${esc(formatAnimalLabel(item.animal))}</strong>
+                    <span>Celo ${esc(item.celo.franja || 'AM')} (${esc(formatDateShort(item.celo.fecha))}) → IA ${esc(item.ventana.label)}</span>
+                  </div>
+                  <span class="repro-pill ${pillCls}">${esc(pillTxt)}</span>
+                </button>
+              `;
+            }).join('')}
           </div>
         </section>
       ` : ''}
@@ -3493,7 +3707,7 @@
           <h3 class="field-card__title">Listas para diagnóstico (${agenda.diagItems.length})</h3>
           <div class="repro-agenda-list">
             ${agenda.diagItems.map((item) => {
-              const isDud = item.ref.source === 'dudosa';
+              const isDud = Boolean(item.tieneDudosaPendiente || (item.ref && item.ref.source === 'dudosa'));
               const badges = [];
               if (isDud) {
                 badges.push('Dudosa');
@@ -3540,6 +3754,8 @@
           </div>
         </section>
       ` : ''}
+
+      ${renderReproKPIsSectionHTML()}
     `;
   }
 
@@ -3580,16 +3796,21 @@
       if (rec.condicion_corporal !== null && typeof rec.condicion_corporal !== 'undefined' && rec.condicion_corporal !== '') {
         meta.push(`CC: ${rec.condicion_corporal}`);
       }
+      const linkedProto = rec.protocolo_iatf_id
+        ? state.records.find((r) => r && r.tipo === TIPOS.PROTOCOLO_IATF && r.id === rec.protocolo_iatf_id)
+        : null;
+      const protoTxt = linkedProto ? linkedProto.nombre : '';
       return `
         <article class="field-card repro-event-card">
           <div class="repro-event-card__top">
             <div class="repro-event-card__info">
               <div class="repro-event-card__head">
-                <span class="repro-pill repro-pill--info">IA</span>
+                <span class="repro-pill repro-pill--info">${rec.protocolo_iatf_id ? 'IATF' : 'IA'}</span>
                 ${showAnimal && animalLabel ? `<strong>${esc(animalLabel)}</strong>` : ''}
                 <span class="repro-event-card__date">${esc(formatDateDisplay(rec.fecha))}</span>
               </div>
               <p class="repro-event-card__meta"><strong>${esc(bullTxt)}</strong> · ${esc(meta.join(' · '))}</p>
+              ${protoTxt ? `<p class="repro-event-card__meta">Protocolo: ${esc(protoTxt)}</p>` : ''}
               ${rec.notas ? `<p class="repro-event-card__note">${esc(rec.notas)}</p>` : ''}
             </div>
             <button type="button" class="btn btn--danger-outline btn--sm repro-del-btn" data-delete-repro="${esc(rec.id)}"${deleteDisabled}>Eliminar</button>
@@ -3758,19 +3979,21 @@
       <div class="repro-section-head">
         <div>
           <h2 class="view-header__title">Servicios e IA</h2>
-          <p class="form-hint">Celos (regla AM/PM), inseminaciones y repasos con toro.</p>
+          <p class="form-hint">Celos (regla AM/PM), inseminaciones, protocolos IATF y repasos con toro.</p>
         </div>
         <button type="button" class="btn btn--secondary btn--sm" data-open-panel="config-form">Ajustes</button>
       </div>
 
-      <div class="repro-action-bar">
+      <div class="repro-action-bar repro-action-bar--4">
         <button type="button" class="btn btn--primary btn--sm" data-open-panel="celo-form">+ Celo</button>
         <button type="button" class="btn btn--primary btn--sm" data-open-panel="ia-form">+ IA</button>
         <button type="button" class="btn btn--earth btn--sm" data-open-panel="repaso-form">+ Repaso</button>
+        <button type="button" class="btn btn--earth btn--sm" data-open-panel="iatf-form">+ Protocolo IATF</button>
       </div>
 
       ${state.notice ? `<div class="status-banner status-banner--ok repro-notice" role="status">${esc(state.notice)}</div>` : ''}
       ${renderActivePanelHTML()}
+      ${IATF.renderSectionHTML()}
 
       <div class="search-box search-box--compact">
         <svg class="search-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -5796,6 +6019,48 @@
     boundMainRoot = mainRoot;
 
     mainRoot.addEventListener('click', (e) => {
+      if (IATF.handleClick(e, mainRoot)) {
+        return;
+      }
+
+      if (e.target.closest('[data-kpi-toggle]')) {
+        state.kpisOpen = !state.kpisOpen;
+        rerenderActiveTab();
+        return;
+      }
+
+      const kpiPeriodBtn = e.target.closest('[data-kpi-period]');
+      if (kpiPeriodBtn) {
+        const nextPeriod = kpiPeriodBtn.getAttribute('data-kpi-period');
+        if (nextPeriod === '90d' || nextPeriod === '365d' || nextPeriod === 'all') {
+          state.kpiPeriod = nextPeriod;
+          rerenderActiveTab();
+        }
+        return;
+      }
+
+      const agendaIatfBtn = e.target.closest('[data-agenda-iatf-id]');
+      if (agendaIatfBtn) {
+        const protoId = agendaIatfBtn.getAttribute('data-agenda-iatf-id');
+        const stepIdxRaw = agendaIatfBtn.getAttribute('data-agenda-iatf-step');
+        const stepIdx = stepIdxRaw !== null ? Number(stepIdxRaw) : null;
+        if (protoId) {
+          confirmDiscardIfDirty(() => {
+            openIatfProtocol(protoId, Number.isInteger(stepIdx) ? stepIdx : null);
+          });
+        }
+        return;
+      }
+
+      const agendaPartoBtn = e.target.closest('[data-agenda-parto]');
+      if (agendaPartoBtn) {
+        const animalId = agendaPartoBtn.getAttribute('data-agenda-parto');
+        confirmDiscardIfDirty(() => {
+          switchTabAndOpenPanel('palpacion', 'parto-aborto-form', { animalId, eventoTipo: TIPOS.PARTO });
+        });
+        return;
+      }
+
       const gotoTabBtn = e.target.closest('[data-goto-tab]');
       if (gotoTabBtn) {
         switchTabInPlace(gotoTabBtn.getAttribute('data-goto-tab'));
@@ -6259,6 +6524,9 @@
     });
 
     mainRoot.addEventListener('input', (e) => {
+      if (IATF.handleInput(e, mainRoot)) {
+        return;
+      }
       if (e.target.id === 'repro-female-search') {
         state.femalePickerQuery = e.target.value;
         const listEl = mainRoot.querySelector('#repro-female-results');
@@ -6333,6 +6601,14 @@
     });
 
     mainRoot.addEventListener('change', (e) => {
+      if (IATF.handleChange(e, mainRoot)) {
+        return;
+      }
+      if (e.target.id === 'repro-kpi-lote') {
+        state.kpiLote = e.target.value || 'Todos';
+        rerenderActiveTab();
+        return;
+      }
       if (e.target.id === 'repro-repaso-lote' && state.activePanel === 'repaso-form' && state.formDraft) {
         syncDraftFromDOM();
         const lote = e.target.value;
@@ -6427,6 +6703,9 @@
     });
 
     mainRoot.addEventListener('submit', (e) => {
+      if (IATF.handleSubmit(e)) {
+        return;
+      }
       if (e.target.id === 'form-repro-celo') {
         e.preventDefault();
         handleSaveCelo();
@@ -6459,6 +6738,117 @@
      Contrato del Enrutador (app.js)
      ======================================================================== */
 
+  function openIatfProtocol(protocoloId, stepIndex = null, options = {}) {
+    if (!protocoloId) return;
+    const pushView = Boolean(options && options.pushView);
+    if (hasHostRouter && (state.activeTab !== 'servicios' || !currentOutlet)) {
+      if (state.activeTab === 'termo' && typeof TERMO.teardown === 'function') {
+        TERMO.teardown('repro-celos');
+      }
+      state.activeTab = 'servicios';
+      host.navigateToView('repro-celos', {
+        replace: !pushView,
+        unwindOverlays: true,
+        skipDirtyCheck: true,
+        scrollToTop: true,
+        onComplete: () => {
+          openPanel('iatf-exec', { protocoloId, stepIndex });
+        }
+      });
+      return;
+    }
+    state.activeTab = 'servicios';
+    openPanel('iatf-exec', { protocoloId, stepIndex });
+  }
+
+  function openActionPanel(panel, options = {}) {
+    if (!panel) return;
+    const targetTab = (panel === 'diag-form' || panel === 'palp-masiva' || panel === 'parto-aborto-form')
+      ? 'palpacion'
+      : 'servicios';
+    const tabMeta = TAB_BY_ID[targetTab];
+    const pushView = Boolean(options && options.pushView);
+    if (hasHostRouter && tabMeta && (state.activeTab !== targetTab || !currentOutlet)) {
+      if (state.activeTab === 'termo' && typeof TERMO.teardown === 'function') {
+        TERMO.teardown(tabMeta.view);
+      }
+      state.activeTab = targetTab;
+      host.navigateToView(tabMeta.view, {
+        replace: !pushView,
+        unwindOverlays: true,
+        skipDirtyCheck: true,
+        scrollToTop: true,
+        onComplete: () => {
+          openPanel(panel, options);
+        }
+      });
+      return;
+    }
+    state.activeTab = targetTab;
+    openPanel(panel, options);
+  }
+
+  function focusSection(sectionKey) {
+    if (sectionKey === 'kpis') {
+      state.kpisOpen = true;
+      rerenderActiveTab();
+      setTimeout(() => {
+        const el = typeof document !== 'undefined' ? document.getElementById('repro-kpis-section') : null;
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 40);
+      return;
+    }
+    const targetId = sectionKey === 'iatf'
+      ? 'repro-iatf-section'
+      : (sectionKey === 'partos' ? 'repro-agenda-partos-card' : '');
+    if (!targetId) return;
+    setTimeout(() => {
+      const el = typeof document !== 'undefined' ? document.getElementById(targetId) : null;
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 40);
+  }
+
+  function getSharedAgenda() {
+    syncAnimalsSnapshot();
+    return buildAgendaData();
+  }
+
+  function openAgendaTarget(target) {
+    if (!target || typeof target !== 'object') {
+      host.navigateToView('repro-agenda');
+      return;
+    }
+    if (target.kind === 'iatf_step' && target.protocoloId) {
+      openIatfProtocol(target.protocoloId, typeof target.stepIndex === 'number' ? target.stepIndex : null, { pushView: true });
+      return;
+    }
+    if (target.kind === 'parto') {
+      openActionPanel('parto-aborto-form', { animalId: target.animalId || '', eventoTipo: TIPOS.PARTO, pushView: true });
+      return;
+    }
+    if (target.kind === 'ia') {
+      openActionPanel('ia-form', { animalId: target.animalId || '', celoId: target.celoId || '', pushView: true });
+      return;
+    }
+    if (target.kind === 'celo') {
+      openActionPanel('celo-form', { animalId: target.animalId || '', pushView: true });
+      return;
+    }
+    if (target.kind === 'diag') {
+      openActionPanel('diag-form', { animalId: target.animalId || '', pushView: true });
+      return;
+    }
+    if (target.kind === 'termo') {
+      host.navigateToView('repro-termo');
+      return;
+    }
+    host.navigateToView('repro-agenda');
+  }
+
   function init(hostApi) {
     if (hostApi && typeof hostApi === 'object') {
       host = Object.assign({}, host, hostApi);
@@ -6467,6 +6857,30 @@
     if (typeof TERMO.init === 'function') {
       TERMO.init(hostApi);
     }
+    IATF.init({
+      getRecords: () => state.records,
+      getAnimals: () => state.animals,
+      getAnimalsById: () => state.animalsById,
+      getLotesList: () => state.lotesList,
+      getReproConfig: () => state.reproConfig,
+      getOperadorNombre: () => state.operadorNombre,
+      evaluateReproLocks,
+      deriveFemaleReproState,
+      reloadAll: async () => {
+        await Promise.all([
+          reloadFromDB(),
+          typeof TERMO.reloadFromDB === 'function' ? TERMO.reloadFromDB() : Promise.resolve()
+        ]);
+      },
+      closePanel: (opts) => closeActivePanel(opts),
+      confirmDiscardIfDirty,
+      rerender: () => rerenderActiveTab(),
+      setNotice: (msg) => {
+        state.notice = String(msg || '');
+      },
+      openExecPanel: (protocoloId, stepIndex) => openIatfProtocol(protocoloId, stepIndex),
+      host
+    });
   }
 
   function match(viewName) {
@@ -6575,6 +6989,7 @@
       clearTimeout(bulkSearchTimer);
       bulkSearchTimer = null;
     }
+    IATF.clearTimers();
     if (!nextViewName || !match(nextViewName)) {
       closeCalfModal({ silent: true, fromPopState: true });
       discardUnsavedChanges();
@@ -6592,7 +7007,7 @@
     if (rawHash === 'repro' || rawHash === 'repro-agenda') {
       return { view: 'repro-agenda', params: {} };
     }
-    if (rawHash === 'repro-celos' || rawHash === 'repro-servicios') {
+    if (rawHash === 'repro-celos' || rawHash === 'repro-servicios' || rawHash === 'repro-iatf') {
       return { view: 'repro-celos', params: {} };
     }
     if (rawHash === 'repro-palpaciones' || rawHash === 'repro-palpacion') {
@@ -6643,10 +7058,15 @@
     discardCalfModalChanges,
     closeCalfModal,
     parseHash,
-    // Integración con Ficha del Animal (hato.js)
+    // Integración con Ficha del Animal (hato.js) e Inicio (app.js)
     renderAnimalCicloHTML,
     bindAnimalCicloEvents,
     prepareAnimalQuickAction,
+    getSharedAgenda,
+    openAgendaTarget,
+    openIatfProtocol,
+    openActionPanel,
+    focusSection,
     // Funciones puras exportadas para verificación y pruebas
     getTodayLocalISO,
     getCurrentLocalFranja,
@@ -6661,6 +7081,7 @@
     resolveCalvingPaternity,
     deriveFemaleReproState,
     evaluateReproLocks,
-    buildAgendaData
+    buildAgendaData,
+    computeReproKPIs: ANALYTICS.computeReproKPIs
   });
 })(typeof window !== 'undefined' ? window : globalThis);

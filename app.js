@@ -301,7 +301,8 @@
     lastMergeSummary: null,
     lastMergeError: '',
     lastExportNotice: '',
-    lastFincaNotice: ''
+    lastFincaNotice: '',
+    inicioAgendaTopItems: []
   };
 
   let toastTimer = null;
@@ -1338,6 +1339,88 @@
     `;
   }
 
+  function renderInicioAgendaCardHTML() {
+    const reproMod = getRegisteredModule('reproduccion');
+    const agenda = reproMod && typeof reproMod.getSharedAgenda === 'function'
+      ? reproMod.getSharedAgenda()
+      : { items: [], totalPending: 0, overdueCount: 0, todayCount: 0, upcomingCount: 0 };
+    const topItems = Array.isArray(agenda.items) ? agenda.items.slice(0, 5) : [];
+    state.inicioAgendaTopItems = topItems;
+    const totalPending = Number(agenda.totalPending) || 0;
+    const remaining = Math.max(0, totalPending - topItems.length);
+    const agendaDateLabel = formatTodayBadgeLabel();
+    const countLabel = totalPending === 0
+      ? 'Al día'
+      : `${totalPending} ${totalPending === 1 ? 'pendiente' : 'pendientes'}`;
+
+    return `
+      <article class="field-card agenda-card">
+        <div class="field-card__header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="field-card__title">Agenda reproductiva</h2>
+            <p class="field-card__subtitle" style="margin-top:2px;">
+              ${totalPending === 0
+                ? 'Sin alertas activas ni tareas vencidas.'
+                : `${agenda.overdueCount > 0 ? `${agenda.overdueCount} atrasado(s) · ` : ''}${agenda.todayCount > 0 ? `${agenda.todayCount} hoy · ` : ''}${agenda.upcomingCount > 0 ? `${agenda.upcomingCount} próximo(s)` : ''}`.replace(/ · $/, '')}
+            </p>
+          </div>
+          <div class="inicio-agenda-badges">
+            <span class="inicio-agenda-count${agenda.overdueCount > 0 ? ' is-overdue' : (totalPending === 0 ? ' is-ok' : '')}">${escapeHTML(countLabel)}</span>
+            <span class="agenda-date-pill">${escapeHTML(agendaDateLabel)}</span>
+          </div>
+        </div>
+
+        ${topItems.length === 0 ? `
+          <div class="agenda-empty">
+            <span class="agenda-empty__icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+                <line x1="8" y1="3" x2="8" y2="7"/>
+                <line x1="16" y1="3" x2="16" y2="7"/>
+                <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
+                <path d="M12 12.2c1.7 2 2.5 3.1 2.5 4.2a2.5 2.5 0 0 1-5 0c0-1.1.8-2.2 2.5-4.2z"/>
+              </svg>
+            </span>
+            <div class="agenda-empty__body">
+              <p class="agenda-empty__title">Sin pendientes programados</p>
+              <p class="agenda-empty__desc">Cuando registre servicios, protocolos IATF, partos cercanos o alertas del termo, aquí verá los 5 más urgentes.</p>
+            </div>
+          </div>
+        ` : `
+          <div class="inicio-agenda-list" role="list">
+            ${topItems.map((it, idx) => `
+              <button
+                type="button"
+                class="repro-agenda-item inicio-agenda-item${it.severity === 'danger' ? ' repro-agenda-item--danger' : (it.severity === 'warn' && it.category === 'retorno' ? ' repro-agenda-item--peak' : '')}"
+                data-inicio-agenda-idx="${idx}"
+                role="listitem"
+              >
+                <div class="repro-agenda-item__body">
+                  <strong>${escapeHTML(it.title)}</strong>
+                  <span>${escapeHTML(it.subtitle)}</span>
+                </div>
+                <span class="repro-pill ${escapeHTML(it.pillClass || 'repro-pill--info')}">${escapeHTML(it.pillText)}</span>
+              </button>
+            `).join('')}
+          </div>
+          ${remaining > 0 ? `<p class="inicio-agenda-more">+ ${remaining} ${remaining === 1 ? 'pendiente más' : 'pendientes más'} en la agenda completa.</p>` : ''}
+        `}
+
+        <div class="btn-row" style="margin-top: 12px;">
+          <button type="button" class="btn btn--primary btn--sm" data-goto-view="repro-agenda">
+            <span>Ver agenda completa</span>
+          </button>
+        </div>
+
+        <div class="agenda-quick-links">
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-iatf">Protocolos IATF</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="inicio-partos">Próximos partos</button>
+          <button type="button" class="agenda-chip-link" data-goto-view="reportes-prenez">Indicadores preñez</button>
+        </div>
+      </article>
+    `;
+  }
+
   function renderInicioDashboardView() {
     const hatoMod = getRegisteredModule('hato');
     const summary = hatoMod && typeof hatoMod.getHerdSummary === 'function'
@@ -1346,7 +1429,6 @@
 
     const fincaDisplay = state.fincaNombre.trim() || 'Mi finca ganadera';
     const needsIdentitySetup = !state.fincaNombre.trim() || !state.operadorNombre.trim();
-    const agendaDateLabel = formatTodayBadgeLabel();
     const barsSubtitle = summary.totalActive > 0
       ? 'Toque un segmento o categoría para ver ese grupo en Hato.'
       : 'Composición actual del hato activo por categoría.';
@@ -1388,6 +1470,8 @@
         ` : ''}
       </article>
 
+      ${renderInicioAgendaCardHTML()}
+
       <article class="field-card herd-bars-card">
         <div class="field-card__header" style="margin-bottom: 4px;">
           <div>
@@ -1396,37 +1480,6 @@
           </div>
         </div>
         ${buildHerdBarsHTML(summary.byCategory, summary.totalActive)}
-      </article>
-
-      <article class="field-card agenda-card">
-        <div class="field-card__header" style="margin-bottom: 10px;">
-          <div>
-            <h2 class="field-card__title">Agenda y alertas de hoy</h2>
-          </div>
-          <span class="agenda-date-pill">${escapeHTML(agendaDateLabel)}</span>
-        </div>
-
-        <div class="agenda-empty">
-          <span class="agenda-empty__icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
-              <line x1="8" y1="3" x2="8" y2="7"/>
-              <line x1="16" y1="3" x2="16" y2="7"/>
-              <line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/>
-              <path d="M12 12.2c1.7 2 2.5 3.1 2.5 4.2a2.5 2.5 0 0 1-5 0c0-1.1.8-2.2 2.5-4.2z"/>
-            </svg>
-          </span>
-          <div class="agenda-empty__body">
-            <p class="agenda-empty__title">Sin pendientes programados</p>
-            <p class="agenda-empty__desc">Cuando registre servicios, protocolos IATF o tratamientos, aquí verá partos cercanos, dosis y retiros.</p>
-          </div>
-        </div>
-
-        <div class="agenda-quick-links">
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-partos">Próximos partos</button>
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-iatf">Tareas IATF</button>
-          <button type="button" class="agenda-chip-link" data-goto-view="inicio-retiros">Retiros sanitarios</button>
-        </div>
       </article>
     `;
   }
@@ -1705,6 +1758,21 @@
           const hatoMod = getRegisteredModule('hato');
           if (cat && hatoMod && typeof hatoMod.applyCategoriaFilterAndOpenList === 'function') {
             hatoMod.applyCategoriaFilterAndOpenList(cat);
+          }
+        });
+      });
+
+      outlet.querySelectorAll('[data-inicio-agenda-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-inicio-agenda-idx'));
+          const item = (Array.isArray(state.inicioAgendaTopItems) && Number.isInteger(idx))
+            ? state.inicioAgendaTopItems[idx]
+            : null;
+          const reproMod = getRegisteredModule('reproduccion');
+          if (item && reproMod && typeof reproMod.openAgendaTarget === 'function') {
+            reproMod.openAgendaTarget(item.target);
+          } else {
+            navigateToView('repro-agenda');
           }
         });
       });
@@ -2248,6 +2316,30 @@
   }
 
   function navigateToView(viewId, options = {}) {
+    const ROUTE_ALIASES = {
+      'repro-iatf': { target: 'repro-celos', focus: 'iatf' },
+      'inicio-iatf': { target: 'repro-celos', focus: 'iatf' },
+      'inicio-partos': { target: 'repro-agenda', focus: 'partos' },
+      'reportes-prenez': { target: 'repro-agenda', focus: 'kpis' }
+    };
+    const alias = Object.prototype.hasOwnProperty.call(ROUTE_ALIASES, viewId)
+      ? ROUTE_ALIASES[viewId]
+      : null;
+    if (alias) {
+      const userOnComplete = typeof options.onComplete === 'function' ? options.onComplete : null;
+      const mergedOptions = Object.assign({}, options, {
+        onComplete: () => {
+          const reproMod = getRegisteredModule('reproduccion');
+          if (reproMod && typeof reproMod.focusSection === 'function') {
+            reproMod.focusSection(alias.focus);
+          }
+          if (userOnComplete) userOnComplete();
+        }
+      });
+      navigateToView(alias.target, mergedOptions);
+      return;
+    }
+
     if (!Object.prototype.hasOwnProperty.call(VIEWS, viewId)) {
       return;
     }
