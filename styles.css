@@ -5526,6 +5526,12 @@ select.form-input option,
   border-color: var(--ok-border);
 }
 
+.iatf-exec-row.is-danger {
+  background-color: var(--danger-soft);
+  border-color: var(--danger-soft-border);
+  border-left: 3px solid var(--danger-primary);
+}
+
 .iatf-exec-row__main {
   display: flex;
   align-items: center;

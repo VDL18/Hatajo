@@ -236,6 +236,15 @@
     return draft;
   }
 
+  function analyzeExecProtocol(proto, ex, todayISO) {
+    const today = todayISO || ANALYTICS.getTodayLocalISO();
+    const rawStep = Array.isArray(proto.pasos) ? proto.pasos[ex.activeStepIndex] : null;
+    const protoForAnalysis = (rawStep && rawStep.es_iatf)
+      ? proto
+      : Object.assign({}, proto, { excluidas: ex.excluidas });
+    return ANALYTICS.analyzeIatfProtocol(protoForAnalysis, bridge.getRecords(), today, bridge.getAnimalsById());
+  }
+
   function initExecState(protocoloId, preferredStepIndex = null) {
     const proto = getProtocolById(protocoloId);
     if (!proto) {
@@ -244,7 +253,7 @@
     }
     const today = ANALYTICS.getTodayLocalISO();
     const records = bridge.getRecords();
-    const analysis = ANALYTICS.analyzeIatfProtocol(proto, records, today);
+    const analysis = ANALYTICS.analyzeIatfProtocol(proto, records, today, bridge.getAnimalsById());
     let stepIdx = 0;
     if (
       typeof preferredStepIndex === 'number' &&
@@ -335,7 +344,7 @@
 
   function renderProtocolCardHTML(proto, isClosed) {
     const today = ANALYTICS.getTodayLocalISO();
-    const analysis = ANALYTICS.analyzeIatfProtocol(proto, bridge.getRecords(), today);
+    const analysis = ANALYTICS.analyzeIatfProtocol(proto, bridge.getRecords(), today, bridge.getAnimalsById());
     const nextStep = analysis.nextStep;
     const statusPill = isClosed
       ? {
@@ -732,17 +741,30 @@
     void proto;
   }
 
-  function renderIntermediateStepListInner(proto, ex, stepMeta, isActiveProtocol) {
+  function renderIntermediateStepListInner(proto, ex, stepMeta, analysis, isActiveProtocol) {
     const animalsById = bridge.getAnimalsById();
-    const excludedSet = new Set(ex.excluidas.map((e) => e.animal_id));
+    const records = bridge.getRecords();
+    const reproConfig = bridge.getReproConfig();
+    const today = ANALYTICS.getTodayLocalISO();
     const appliedSet = new Set(ex.aplicadasIds || []);
     const q = ANALYTICS.normalizeSearchText(ex.searchQuery);
-    const eligibleIds = (Array.isArray(proto.hembras_ids) ? proto.hembras_ids : [])
-      .filter((id) => id && !excludedSet.has(id));
+    const eligibleIds = analysis.eligibleIds;
+
+    const metaById = new Map();
+    let pregnantEligibleCount = 0;
+    eligibleIds.forEach((aid) => {
+      const f = animalsById.get(aid) || null;
+      const isInactive = !ANALYTICS.isActiveAnimal(f);
+      const derived = f ? bridge.deriveFemaleReproState(aid, records, reproConfig, today) : null;
+      const isPrenada = Boolean(derived && derived.estado === 'prenada');
+      if (isPrenada) pregnantEligibleCount += 1;
+      metaById.set(aid, { f, isInactive, isPrenada });
+    });
 
     const visibleIds = eligibleIds.filter((aid) => {
       if (!q) return true;
-      const f = animalsById.get(aid);
+      const info = metaById.get(aid);
+      const f = info ? info.f : null;
       if (!f) return false;
       const hay = ANALYTICS.normalizeSearchText([f.chapeta, f.nombre, f.categoria, f.lote].filter(Boolean).join(' '));
       return hay.includes(q);
@@ -751,16 +773,34 @@
     if (eligibleIds.length === 0) {
       return '<p class="form-hint repro-picker__empty">No quedan hembras elegibles en este protocolo.</p>';
     }
+
+    const alertBanner = pregnantEligibleCount > 0
+      ? `
+        <div class="repro-lock repro-lock--red" role="alert" style="margin-bottom:4px;">
+          <strong class="repro-lock__title">Alerta clínica: ${pregnantEligibleCount} hembra(s) figura(n) como Preñada(s)</strong>
+          <p class="repro-lock__msg">Riesgo de aborto al aplicar PGF u hormonas en D${esc(stepMeta.dia)}. Quedan fuera de "Marcar todas" y requieren confirmación al guardar.</p>
+        </div>
+      `
+      : '';
+
     if (visibleIds.length === 0) {
-      return '<p class="form-hint repro-picker__empty">Sin hembras coincidentes con la búsqueda.</p>';
+      return `${alertBanner}<p class="form-hint repro-picker__empty">Sin hembras coincidentes con la búsqueda.</p>`;
     }
 
-    return visibleIds.map((aid) => {
-      const f = animalsById.get(aid);
+    return alertBanner + visibleIds.map((aid) => {
+      const info = metaById.get(aid) || { f: null, isInactive: true, isPrenada: false };
+      const { f, isInactive, isPrenada } = info;
       const checked = appliedSet.has(aid);
       const isExcludingThis = ex.excludingAnimalId === aid;
+      const badges = [];
+      if (isPrenada) {
+        badges.push('<span class="repro-pill repro-pill--danger">Preñada · Riesgo aborto PGF</span>');
+      }
+      if (isInactive) {
+        badges.push(`<span class="repro-pill repro-pill--muted">${esc(f ? `Inactiva (${f.estado || 'Baja'})` : 'Animal no encontrado')}</span>`);
+      }
       return `
-        <div class="iatf-exec-row${checked ? ' is-applied' : ''}">
+        <div class="iatf-exec-row${checked ? ' is-applied' : ''}${isPrenada ? ' is-danger' : ''}">
           <div class="iatf-exec-row__main">
             <label class="iatf-exec-check-label">
               <input
@@ -773,6 +813,7 @@
               <span class="bulk-row__info">
                 <span class="bulk-row__title"><strong>${esc(f ? ANALYTICS.formatAnimalLabel(f) : 'Animal no encontrado')}</strong></span>
                 <span class="bulk-row__sub">${esc(f ? (f.categoria || 'Hembra') : '')}${f && f.lote ? ` · ${esc(f.lote)}` : ''}</span>
+                ${badges.length > 0 ? `<span class="iatf-lock-badges">${badges.join('')}</span>` : ''}
               </span>
             </label>
             ${isActiveProtocol ? `
@@ -797,6 +838,7 @@
         </div>
       `;
     }).join('');
+    void proto;
   }
 
   function renderIatfStepListInner(proto, ex, analysis, isActiveProtocol) {
@@ -982,13 +1024,10 @@
     }
     const ex = state.execState;
     const today = ANALYTICS.getTodayLocalISO();
-    const rawStep = Array.isArray(proto.pasos) ? proto.pasos[ex.activeStepIndex] : null;
-    const protoForAnalysis = (rawStep && rawStep.es_iatf)
-      ? proto
-      : Object.assign({}, proto, { excluidas: ex.excluidas });
-    const analysis = ANALYTICS.analyzeIatfProtocol(protoForAnalysis, bridge.getRecords(), today);
+    const analysis = analyzeExecProtocol(proto, ex, today);
     const stepMeta = analysis.stepsMeta[ex.activeStepIndex] || analysis.stepsMeta[0];
     if (!stepMeta) return '';
+    const eligibleSet = new Set(analysis.eligibleIds);
     const isActiveProtocol = (proto.estado || 'activo') === 'activo';
     const isIatfStep = stepMeta.es_iatf;
     const { lote: defLote, stock: defStock, lotes, movs } = getLoteStockInfo(ex.d10LotePajillaId);
@@ -1086,13 +1125,13 @@
 
           ${isActiveProtocol ? `
             <div class="iatf-toolbar">
-              <span class="form-hint" style="margin:0;">Aplicadas: <strong id="iatf-applied-count">${ex.aplicadasIds.filter((id) => !ex.excluidas.some((e) => e.animal_id === id)).length}</strong>/${analysis.eligibleIds.length}</span>
+              <span class="form-hint" style="margin:0;">Aplicadas: <strong id="iatf-applied-count">${ex.aplicadasIds.filter((id) => eligibleSet.has(id)).length}</strong>/${analysis.eligibleIds.length}</span>
               <button type="button" class="btn-link" data-iatf-mark-all-pending="1">Marcar todas las pendientes</button>
             </div>
           ` : ''}
 
           <div id="iatf-step-list" class="iatf-exec-list">
-            ${renderIntermediateStepListInner(proto, ex, stepMeta, isActiveProtocol)}
+            ${renderIntermediateStepListInner(proto, ex, stepMeta, analysis, isActiveProtocol)}
           </div>
 
           ${renderExcludedListHTML(proto, ex, isActiveProtocol)}
@@ -1272,8 +1311,10 @@
         bridge.setNotice(`Protocolo "${saved.nombre}" creado con ${hembrasIds.length} hembra(s).`);
         bridge.host.showToast('Protocolo IATF creado.');
         discardUnsavedChanges();
+        state.isSaving = false;
         bridge.closePanel({ rerender: true });
       } catch (err) {
+        state.isSaving = false;
         bridge.host.reportError(err, 'Error creando protocolo IATF');
       } finally {
         state.isSaving = false;
@@ -1314,41 +1355,111 @@
       return;
     }
 
-    state.isSaving = true;
-    state.execError = '';
-    const btn = document.getElementById('btn-save-iatf-step');
-    if (btn) btn.disabled = true;
+    const analysis = analyzeExecProtocol(proto, ex, today);
+    const eligibleSet = new Set(analysis.eligibleIds);
+    const excludedSet = new Set(ex.excluidas.map((e) => e.animal_id));
+    const cleanIds = Array.from(new Set(ex.aplicadasIds.filter((id) => id && !excludedSet.has(id))));
+    const stepObjPrev = Array.isArray(proto.pasos) ? proto.pasos[ex.activeStepIndex] : null;
+    const prevAppliedSet = new Set(
+      stepObjPrev && Array.isArray(stepObjPrev.hembras_aplicadas_ids)
+        ? stepObjPrev.hembras_aplicadas_ids.filter((id) => typeof id === 'string' && id.trim() !== '')
+        : []
+    );
+    const animalsById = bridge.getAnimalsById();
+    const records = bridge.getRecords();
+    const reproConfig = bridge.getReproConfig();
+    const pregnantSelectedLabels = [];
+    const inactiveNewlyMarkedLabels = [];
 
-    try {
-      const nextPasos = (Array.isArray(proto.pasos) ? proto.pasos : []).map((s, idx) => {
-        if (idx !== ex.activeStepIndex) return Object.assign({}, s);
-        const excludedSet = new Set(ex.excluidas.map((e) => e.animal_id));
-        const cleanIds = Array.from(new Set(ex.aplicadasIds.filter((id) => id && !excludedSet.has(id))));
-        return Object.assign({}, s, {
-          ejecutado_fecha: cleanIds.length > 0 ? ex.fechaEjecucion : (s.ejecutado_fecha || null),
-          hembras_aplicadas_ids: cleanIds
+    cleanIds.forEach((aid) => {
+      if (!eligibleSet.has(aid)) return;
+      const fem = animalsById.get(aid) || null;
+      if (fem) {
+        const derived = bridge.deriveFemaleReproState(aid, records, reproConfig, today);
+        if (derived && derived.estado === 'prenada') {
+          pregnantSelectedLabels.push(ANALYTICS.formatAnimalLabel(fem));
+        }
+      }
+      if (!ANALYTICS.isActiveAnimal(fem) && !prevAppliedSet.has(aid)) {
+        inactiveNewlyMarkedLabels.push(
+          fem ? `${ANALYTICS.formatAnimalLabel(fem)} (${fem.estado || 'Inactiva'})` : 'Animal no encontrado'
+        );
+      }
+    });
+
+    const executeSave = async () => {
+      if (state.isSaving || !state.execState) return;
+      const currentEx = state.execState;
+      const currentProto = getProtocolById(currentEx.protocoloId);
+      if (!currentProto) return;
+
+      state.isSaving = true;
+      state.execError = '';
+      const btn = document.getElementById('btn-save-iatf-step');
+      if (btn) btn.disabled = true;
+
+      try {
+        const nextPasos = (Array.isArray(currentProto.pasos) ? currentProto.pasos : []).map((s, idx) => {
+          if (idx !== currentEx.activeStepIndex) return Object.assign({}, s);
+          const currExcludedSet = new Set(currentEx.excluidas.map((e) => e.animal_id));
+          const currCleanIds = Array.from(new Set(currentEx.aplicadasIds.filter((id) => id && !currExcludedSet.has(id))));
+          return Object.assign({}, s, {
+            ejecutado_fecha: currCleanIds.length > 0 ? currentEx.fechaEjecucion : (s.ejecutado_fecha || null),
+            hembras_aplicadas_ids: currCleanIds
+          });
         });
+
+        await DB.put('reproduccion', Object.assign({}, currentProto, {
+          pasos: nextPasos,
+          excluidas: currentEx.excluidas.slice(),
+          deleted: false
+        }));
+
+        await bridge.reloadAll();
+        await bridge.host.refreshStats();
+        currentEx.initialSnapshot = buildExecDirtySnapshot(currentEx);
+        bridge.setNotice(`Avance guardado en "${currentProto.nombre}" (Día ${(currentProto.pasos[currentEx.activeStepIndex] || {}).dia}).`);
+        bridge.host.showToast('Avance del protocolo guardado.');
+        state.isSaving = false;
+        bridge.rerender();
+      } catch (err) {
+        state.isSaving = false;
+        bridge.host.reportError(err, 'Error guardando avance de protocolo IATF');
+      } finally {
+        state.isSaving = false;
+        const btnAfter = document.getElementById('btn-save-iatf-step');
+        if (btnAfter) btnAfter.disabled = false;
+      }
+    };
+
+    if ((pregnantSelectedLabels.length > 0 || inactiveNewlyMarkedLabels.length > 0) && typeof bridge.host.openConfirmModal === 'function') {
+      const parts = [];
+      const diaLabel = stepObjPrev && Number.isFinite(Number(stepObjPrev.dia)) ? `D${stepObjPrev.dia}` : 'este paso';
+      if (pregnantSelectedLabels.length > 0) {
+        const preview = pregnantSelectedLabels.slice(0, 6).join(', ');
+        const more = pregnantSelectedLabels.length > 6 ? ` y ${pregnantSelectedLabels.length - 6} más` : '';
+        parts.push(`Hay ${pregnantSelectedLabels.length} hembra(s) marcada(s) que figura(n) como Preñada(s) — riesgo de aborto por PGF u hormonas en ${diaLabel}:\n${preview}${more}`);
+      }
+      if (inactiveNewlyMarkedLabels.length > 0) {
+        const preview = inactiveNewlyMarkedLabels.slice(0, 6).join(', ');
+        const more = inactiveNewlyMarkedLabels.length > 6 ? ` y ${inactiveNewlyMarkedLabels.length - 6} más` : '';
+        parts.push(`Hay ${inactiveNewlyMarkedLabels.length} hembra(s) inactiva(s) recién marcada(s):\n${preview}${more}`);
+      }
+      bridge.host.openConfirmModal({
+        pushHistory: true,
+        unwindBeforeLeave: true,
+        title: pregnantSelectedLabels.length > 0 ? 'Alerta clínica: hembra preñada marcada' : 'Confirmar hembras inactivas',
+        message: `${parts.join('\n\n')}\n\n¿Desea guardar el avance de todos modos?`,
+        stayLabel: 'Revisar lista',
+        leaveLabel: 'Guardar de todos modos',
+        onLeave: () => {
+          executeSave();
+        }
       });
-
-      await DB.put('reproduccion', Object.assign({}, proto, {
-        pasos: nextPasos,
-        excluidas: ex.excluidas.slice(),
-        deleted: false
-      }));
-
-      await bridge.reloadAll();
-      await bridge.host.refreshStats();
-      ex.initialSnapshot = buildExecDirtySnapshot(ex);
-      bridge.setNotice(`Avance guardado en "${proto.nombre}" (Día ${(proto.pasos[ex.activeStepIndex] || {}).dia}).`);
-      bridge.host.showToast('Avance del protocolo guardado.');
-      bridge.rerender();
-    } catch (err) {
-      bridge.host.reportError(err, 'Error guardando avance de protocolo IATF');
-    } finally {
-      state.isSaving = false;
-      const btnAfter = document.getElementById('btn-save-iatf-step');
-      if (btnAfter) btnAfter.disabled = false;
+      return;
     }
+
+    await executeSave();
   }
 
   async function executeIatfInsemination(animalId, options) {
@@ -1446,14 +1557,18 @@
         ex.initialSnapshot = buildExecDirtySnapshot(ex);
         bridge.host.showToast(`IA IATF guardada (${ANALYTICS.formatAnimalLabel(female)}). Stock: ${res.resultingStock}.`);
         bridge.setNotice(`IA registrada en ${ANALYTICS.formatAnimalLabel(female)}. Stock restante de "${lote.toro_nombre}": ${res.resultingStock}.`);
+        state.isSaving = false;
         bridge.rerender();
       } catch (err) {
         if (err && (err.code === 'INSUFFICIENT_STOCK' || err.code === 'LOTE_NOT_FOUND' || err.code === 'ALREADY_INSEMINATED_IN_PROTOCOL')) {
           state.execError = err.message;
           await bridge.reloadAll();
+          state.isSaving = false;
           bridge.rerender();
         } else {
+          state.isSaving = false;
           bridge.host.reportError(err, 'Error guardando IA del protocolo IATF');
+          bridge.rerender();
         }
       } finally {
         state.isSaving = false;
@@ -1482,45 +1597,57 @@
 
   function handleChangeProtocolEstado(nextEstado) {
     if (state.isSaving || !state.execState) return;
-    const proto = getProtocolById(state.execState.protocoloId);
+    const protoId = state.execState.protocoloId;
+    const activeStepIdx = state.execState.activeStepIndex;
+    const proto = getProtocolById(protoId);
     if (!proto) return;
 
     const proceed = async () => {
       if (state.isSaving) return;
+      const latestProto = getProtocolById(protoId);
+      if (!latestProto) return;
       state.isSaving = true;
       try {
-        await DB.put('reproduccion', Object.assign({}, proto, {
+        await DB.put('reproduccion', Object.assign({}, latestProto, {
           estado: nextEstado,
           deleted: false
         }));
         await bridge.reloadAll();
         await bridge.host.refreshStats();
+        initExecState(protoId, activeStepIdx);
         const label = nextEstado === 'completado' ? 'completado' : (nextEstado === 'cancelado' ? 'cancelado' : 'reactivado');
         bridge.host.showToast(`Protocolo marcado como ${label}.`);
-        bridge.setNotice(`Protocolo "${proto.nombre}" marcado como ${label}.`);
-        state.execState.initialSnapshot = buildExecDirtySnapshot(state.execState);
+        bridge.setNotice(`Protocolo "${latestProto.nombre}" marcado como ${label}.`);
+        state.isSaving = false;
         bridge.rerender();
       } catch (err) {
+        state.isSaving = false;
         bridge.host.reportError(err, 'Error actualizando estado de protocolo IATF');
       } finally {
         state.isSaving = false;
       }
     };
 
-    if (nextEstado === 'cancelado' && typeof bridge.host.openConfirmModal === 'function') {
-      bridge.host.openConfirmModal({
-        pushHistory: true,
-        unwindBeforeLeave: true,
-        title: 'Cancelar protocolo IATF',
-        message: `¿Marcar "${proto.nombre}" como cancelado? Las IAs ya registradas en el historial se conservarán intactas.`,
-        stayLabel: 'Volver',
-        leaveLabel: 'Cancelar protocolo',
-        onLeave: proceed
-      });
-      return;
-    }
+    const runAfterDiscardCheck = () => {
+      if (!state.execState) {
+        bridge.openExecPanel(protoId, activeStepIdx);
+      }
+      if (nextEstado === 'cancelado' && typeof bridge.host.openConfirmModal === 'function') {
+        bridge.host.openConfirmModal({
+          pushHistory: true,
+          unwindBeforeLeave: true,
+          title: 'Cancelar protocolo IATF',
+          message: `¿Marcar "${proto.nombre}" como cancelado? Las IAs ya registradas en el historial se conservarán intactas.`,
+          stayLabel: 'Volver',
+          leaveLabel: 'Cancelar protocolo',
+          onLeave: proceed
+        });
+        return;
+      }
+      proceed();
+    };
 
-    proceed();
+    bridge.confirmDiscardIfDirty(runAfterDiscardCheck);
   }
 
   function confirmDeleteProtocol(protocoloId) {
@@ -1542,6 +1669,7 @@
           await DB.softDelete('reproduccion', proto.id);
           await bridge.reloadAll();
           await bridge.host.refreshStats();
+          state.isDeleting = false;
           if (state.execState && state.execState.protocoloId === proto.id) {
             discardUnsavedChanges();
             bridge.closePanel({ rerender: true });
@@ -1551,6 +1679,7 @@
           bridge.setNotice(`Protocolo "${proto.nombre}" eliminado. Las IAs históricas se conservan.`);
           bridge.host.showToast('Protocolo eliminado (IAs conservadas).');
         } catch (err) {
+          state.isDeleting = false;
           bridge.host.reportError(err, 'Error eliminando protocolo IATF');
         } finally {
           state.isDeleting = false;
@@ -1577,7 +1706,7 @@
     if (!state.execState) return;
     const proto = getProtocolById(state.execState.protocoloId);
     if (!proto) return;
-    const analysis = ANALYTICS.analyzeIatfProtocol(proto, bridge.getRecords(), ANALYTICS.getTodayLocalISO());
+    const analysis = analyzeExecProtocol(proto, state.execState);
     const stepMeta = analysis.stepsMeta[state.execState.activeStepIndex] || analysis.stepsMeta[0];
     if (!stepMeta) return;
     const isActive = (proto.estado || 'activo') === 'activo';
@@ -1585,12 +1714,12 @@
     if (listEl) {
       listEl.innerHTML = stepMeta.es_iatf
         ? renderIatfStepListInner(proto, state.execState, analysis, isActive)
-        : renderIntermediateStepListInner(proto, state.execState, stepMeta, isActive);
+        : renderIntermediateStepListInner(proto, state.execState, stepMeta, analysis, isActive);
     }
     const cntEl = rootEl.querySelector('#iatf-applied-count');
     if (cntEl) {
-      const exclSet = new Set(state.execState.excluidas.map((e) => e.animal_id));
-      cntEl.textContent = String(state.execState.aplicadasIds.filter((id) => !exclSet.has(id)).length);
+      const eligibleSet = new Set(analysis.eligibleIds);
+      cntEl.textContent = String(state.execState.aplicadasIds.filter((id) => eligibleSet.has(id)).length);
     }
   }
 
@@ -1671,22 +1800,53 @@
     const switchStepBtn = e.target.closest('[data-iatf-switch-step]');
     if (switchStepBtn && state.execState) {
       const nextIdx = Number(switchStepBtn.getAttribute('data-iatf-switch-step'));
+      const protoId = state.execState.protocoloId;
       if (Number.isInteger(nextIdx) && nextIdx !== state.execState.activeStepIndex) {
         bridge.confirmDiscardIfDirty(() => {
-          initExecState(state.execState.protocoloId, nextIdx);
-          bridge.rerender();
+          bridge.openExecPanel(protoId, nextIdx);
         });
       }
       return true;
     }
 
     if (e.target.closest('[data-iatf-mark-all-pending]') && state.execState) {
-      const proto = getProtocolById(state.execState.protocoloId);
+      const ex = state.execState;
+      const proto = getProtocolById(ex.protocoloId);
       if (proto) {
-        const excludedSet = new Set(state.execState.excluidas.map((x) => x.animal_id));
-        const allEligible = (Array.isArray(proto.hembras_ids) ? proto.hembras_ids : []).filter((id) => id && !excludedSet.has(id));
-        state.execState.aplicadasIds = Array.from(new Set(allEligible));
+        const today = ANALYTICS.getTodayLocalISO();
+        const analysis = analyzeExecProtocol(proto, ex, today);
+        const excludedSet = new Set(ex.excluidas.map((x) => x.animal_id));
+        const nextApplied = new Set(ex.aplicadasIds.filter((id) => id && !excludedSet.has(id)));
+        const animalsById = bridge.getAnimalsById();
+        const records = bridge.getRecords();
+        const reproConfig = bridge.getReproConfig();
+        let skippedPregnant = 0;
+        let skippedInactive = 0;
+
+        analysis.eligibleIds.forEach((id) => {
+          if (nextApplied.has(id)) return;
+          const fem = animalsById.get(id) || null;
+          if (!ANALYTICS.isActiveAnimal(fem)) {
+            skippedInactive += 1;
+            return;
+          }
+          const derived = bridge.deriveFemaleReproState(id, records, reproConfig, today);
+          if (derived && derived.estado === 'prenada') {
+            skippedPregnant += 1;
+            return;
+          }
+          nextApplied.add(id);
+        });
+
+        ex.aplicadasIds = Array.from(nextApplied);
         refreshExecListDOM(mainRoot);
+
+        if (skippedPregnant > 0 || skippedInactive > 0) {
+          const msgs = [];
+          if (skippedPregnant > 0) msgs.push(`${skippedPregnant} preñada(s)`);
+          if (skippedInactive > 0) msgs.push(`${skippedInactive} inactiva(s)`);
+          bridge.host.showToast(`Se omitieron ${msgs.join(' y ')} al marcar pendientes.`);
+        }
       }
       return true;
     }
@@ -1956,8 +2116,15 @@
         if (row) row.classList.toggle('is-applied', e.target.checked);
         const cntEl = mainRoot.querySelector('#iatf-applied-count');
         if (cntEl) {
-          const exclSet = new Set(state.execState.excluidas.map((x) => x.animal_id));
-          cntEl.textContent = String(state.execState.aplicadasIds.filter((id) => !exclSet.has(id)).length);
+          const proto = getProtocolById(state.execState.protocoloId);
+          if (proto) {
+            const analysis = analyzeExecProtocol(proto, state.execState);
+            const eligibleSet = new Set(analysis.eligibleIds);
+            cntEl.textContent = String(state.execState.aplicadasIds.filter((id) => eligibleSet.has(id)).length);
+          } else {
+            const exclSet = new Set(state.execState.excluidas.map((x) => x.animal_id));
+            cntEl.textContent = String(state.execState.aplicadasIds.filter((id) => !exclSet.has(id)).length);
+          }
         }
         return true;
       }
@@ -1973,7 +2140,7 @@
         if (stockNumEl) stockNumEl.textContent = nextLote ? String(nextStock) : '—';
         const proto = getProtocolById(state.execState.protocoloId);
         if (proto) {
-          const analysis = ANALYTICS.analyzeIatfProtocol(proto, bridge.getRecords(), ANALYTICS.getTodayLocalISO());
+          const analysis = analyzeExecProtocol(proto, state.execState);
           const stepMeta = analysis.stepsMeta[state.execState.activeStepIndex] || analysis.iatfStep;
           const stockEl = mainRoot.querySelector('#iatf-d10-stock');
           if (stockEl && stepMeta) stockEl.innerHTML = renderStockBannerHTML(stepMeta.pendingCount, state.execState.d10LotePajillaId);

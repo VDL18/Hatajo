@@ -267,14 +267,37 @@
     return excluded;
   }
 
-  function getProtocolEligibleFemaleIds(protocolo) {
+  function toAnimalsMap(animalsOrMap) {
+    if (animalsOrMap instanceof Map) {
+      return animalsOrMap;
+    }
+    if (Array.isArray(animalsOrMap)) {
+      const map = new Map();
+      animalsOrMap.forEach((a) => {
+        if (a && a.id) map.set(a.id, a);
+      });
+      return map;
+    }
+    return null;
+  }
+
+  function getProtocolEligibleFemaleIds(protocolo, animalsById = null, iasByAnimalId = null) {
     if (!protocolo || !Array.isArray(protocolo.hembras_ids)) return [];
     const excluded = getProtocolExcludedSet(protocolo);
+    const animalsMap = toAnimalsMap(animalsById);
+    const iaMap = iasByAnimalId instanceof Map ? iasByAnimalId : null;
     const seen = new Set();
     const out = [];
     protocolo.hembras_ids.forEach((rawId) => {
       const id = typeof rawId === 'string' ? rawId.trim() : '';
       if (!id || seen.has(id) || excluded.has(id)) return;
+      if (animalsMap) {
+        const hasIa = Boolean(iaMap && iaMap.has(id));
+        if (!hasIa) {
+          const animal = animalsMap.get(id) || null;
+          if (!isActiveAnimal(animal)) return;
+        }
+      }
       seen.add(id);
       out.push(id);
     });
@@ -320,14 +343,14 @@
     return { code: 'upcoming', label: `En ${daysUntil} d`, bucket: 'upcoming' };
   }
 
-  function analyzeIatfProtocol(protocolo, reproRecords, todayISO) {
+  function analyzeIatfProtocol(protocolo, reproRecords, todayISO, animalsById = null) {
     const today = (typeof todayISO === 'string' && parseLocalDateParts(todayISO))
       ? todayISO.trim()
       : getTodayLocalISO();
     const excludedIds = getProtocolExcludedSet(protocolo);
-    const eligibleIds = getProtocolEligibleFemaleIds(protocolo);
-    const eligibleSet = new Set(eligibleIds);
     const iasByAnimalId = getProtocolIAsMap(protocolo && protocolo.id, reproRecords);
+    const eligibleIds = getProtocolEligibleFemaleIds(protocolo, animalsById, iasByAnimalId);
+    const eligibleSet = new Set(eligibleIds);
     const rawPasos = (protocolo && Array.isArray(protocolo.pasos)) ? protocolo.pasos : [];
     const baseFecha = (protocolo && typeof protocolo.fecha === 'string' && parseLocalDateParts(protocolo.fecha))
       ? protocolo.fecha.trim()
@@ -393,7 +416,7 @@
       return meta;
     });
 
-    const nextStep = stepsMeta.find((s) => !s.isDone) || null;
+    const nextStep = stepsMeta.find((s) => !s.isDone && s.pendingCount > 0) || null;
     const totalInseminated = iatfStep ? iatfStep.doneCount : iasByAnimalId.size;
 
     return {
@@ -461,12 +484,14 @@
     const diagItems = [];
     const termoAlerts = [];
 
+    const animalsById = toAnimalsMap(animals) || new Map();
+
     // 1. Pasos de protocolos IATF activos (atrasados, hoy o próximos 3 días)
     reproRecords.forEach((rec) => {
       if (!rec || rec.tipo !== TIPOS.PROTOCOLO_IATF || rec.estado !== 'activo') return;
-      const analysis = analyzeIatfProtocol(rec, reproRecords, today);
+      const analysis = analyzeIatfProtocol(rec, reproRecords, today, animalsById);
       analysis.stepsMeta.forEach((step) => {
-        if (step.isDone) return;
+        if (step.isDone || step.pendingCount <= 0) return;
         if (step.daysUntil === null || step.daysUntil > 3) return;
         iatfItems.push({
           protocolo: rec,
@@ -996,7 +1021,7 @@
     const animals = Array.isArray(input.animals) ? input.animals : [];
     const animalsById = new Map();
     animals.forEach((a) => {
-      if (a && a.id) animalsById.set(a.id, a);
+      if (a && a.id && a.deleted !== true) animalsById.set(a.id, a);
     });
     const reproRecords = Array.isArray(input.reproRecords)
       ? input.reproRecords.filter((r) => r && r.deleted !== true)
@@ -1049,10 +1074,9 @@
     const periodIAs = reproRecords.filter((r) => {
       if (r.tipo !== TIPOS.IA) return false;
       if (!isDateInPeriod(r.fecha, periodo, today)) return false;
-      if (loteFilter !== 'Todos') {
-        const animal = animalsById.get(r.animal_id);
-        if (!animal || !matchesLoteFilter(animal.lote, loteFilter)) return false;
-      }
+      const animal = animalsById.get(r.animal_id);
+      if (!animal) return false;
+      if (loteFilter !== 'Todos' && !matchesLoteFilter(animal.lote, loteFilter)) return false;
       return true;
     });
 
@@ -1190,10 +1214,9 @@
     reproRecords.forEach((rec) => {
       if (rec.tipo !== TIPOS.PARTO && rec.tipo !== TIPOS.ABORTO) return;
       if (!isDateInPeriod(rec.fecha, periodo, today)) return;
-      if (loteFilter !== 'Todos') {
-        const animal = animalsById.get(rec.animal_id);
-        if (!animal || !matchesLoteFilter(animal.lote, loteFilter)) return;
-      }
+      const animal = animalsById.get(rec.animal_id);
+      if (!animal) return;
+      if (loteFilter !== 'Todos' && !matchesLoteFilter(animal.lote, loteFilter)) return;
       if (rec.tipo === TIPOS.ABORTO) {
         totalAbortos += 1;
         return;
