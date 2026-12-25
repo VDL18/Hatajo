@@ -214,11 +214,10 @@
     // 5. Reportes y Datos
     'reportes-ica': {
       module: 'reportes',
-      title: 'Resumen censo ICA',
-      shortTitle: 'Censo ICA',
-      phase: 5,
-      stores: ['animales'],
-      summary: 'Conteo por sexo y rangos de edad listo para ciclos de vacunación y trámites ICA.'
+      title: 'Informes',
+      shortTitle: 'Informes',
+      functional: true,
+      stores: ['animales', 'reproduccion', 'fotos', 'config']
     },
     'reportes-prenez': {
       module: 'reportes',
@@ -3018,6 +3017,10 @@
 
     if (window.CG_REPRODUCCION) {
       registerModule(window.CG_REPRODUCCION);
+    }
+
+    if (window.CG_INFORMES) {
+      registerModule(window.CG_INFORMES);
     }
   }
 
