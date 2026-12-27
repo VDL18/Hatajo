@@ -89,6 +89,7 @@
     histVisibleLimit: HISTORY_PAGE_SIZE,
 
     // Pestaña Sanidad y Manejo en hato-ficha
+    fichaSession: 0,
     fichaAnimalId: null,
     fichaFormOpen: false,
     fichaEditingId: null,
@@ -108,6 +109,7 @@
   let fichaPanelSubmit = null;
   let fichaPanelInput = null;
   let fichaPanelChange = null;
+  let activeLoadPromise = null;
 
   /* ========================================================================
      Utilidades Puras de Fecha, Validación y Cálculo de Retiros
@@ -455,9 +457,13 @@
   }
 
   async function ensureLoaded() {
-    if (!state.loaded) {
-      await reloadFromDB();
+    if (state.loaded) return;
+    if (!activeLoadPromise) {
+      activeLoadPromise = reloadFromDB().finally(() => {
+        activeLoadPromise = null;
+      });
     }
+    await activeLoadPromise;
   }
 
   function getAllAnimals() {
@@ -595,6 +601,7 @@
   }
 
   function resetFichaState() {
+    state.fichaSession += 1;
     unbindFichaPanelListeners();
     discardFichaUnsavedChanges();
     state.fichaAnimalId = null;
@@ -619,10 +626,13 @@
 
   function getAnimalsForJornadaLote(activeAnimals) {
     const loteFilter = state.jornadaLote || 'Todos';
+    const loteFilterKey = (loteFilter !== 'Todos' && loteFilter !== SIN_LOTE_FILTER_TOKEN)
+      ? normalizeSearchText(loteFilter)
+      : '';
     return (activeAnimals || []).filter((a) => {
       const animalLote = String(a.lote || '').trim();
       if (loteFilter === SIN_LOTE_FILTER_TOKEN) return animalLote === '';
-      if (loteFilter !== 'Todos') return animalLote === loteFilter;
+      if (loteFilter !== 'Todos') return normalizeSearchText(animalLote) === loteFilterKey;
       return true;
     });
   }
@@ -727,9 +737,12 @@
       `<option value="${esc(t.id)}"${draft.tipo === t.id ? ' selected' : ''}>${esc(t.label)}</option>`
     )).join('');
 
+    const jornadaLoteKey = (state.jornadaLote !== 'Todos' && state.jornadaLote !== SIN_LOTE_FILTER_TOKEN)
+      ? normalizeSearchText(state.jornadaLote)
+      : '';
     const loteOptions = [
       `<option value="Todos"${state.jornadaLote === 'Todos' ? ' selected' : ''}>Todos los lotes</option>`,
-      ...lotes.map((l) => `<option value="${esc(l)}"${state.jornadaLote === l ? ' selected' : ''}>${esc(l)}</option>`),
+      ...lotes.map((l) => `<option value="${esc(l)}"${jornadaLoteKey && normalizeSearchText(l) === jornadaLoteKey ? ' selected' : ''}>${esc(l)}</option>`),
       (hasSinLote || state.jornadaLote === SIN_LOTE_FILTER_TOKEN)
         ? `<option value="${esc(SIN_LOTE_FILTER_TOKEN)}"${state.jornadaLote === SIN_LOTE_FILTER_TOKEN ? ' selected' : ''}>Sin lote asignado</option>`
         : ''
@@ -788,11 +801,11 @@
         <div class="form-grid form-grid--two" style="margin-top:10px;">
           <div class="form-field">
             <label class="form-label" for="sj-retiro-carne">Días retiro carne</label>
-            <input type="number" id="sj-retiro-carne" name="dias_retiro_carne" class="form-input" min="0" max="${MAX_RETIRO_DIAS}" step="1" inputmode="numeric" value="${esc(draft.dias_retiro_carne)}">
+            <input type="text" id="sj-retiro-carne" name="dias_retiro_carne" class="form-input" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(draft.dias_retiro_carne)}">
           </div>
           <div class="form-field">
             <label class="form-label" for="sj-retiro-leche">Días retiro leche</label>
-            <input type="number" id="sj-retiro-leche" name="dias_retiro_leche" class="form-input" min="0" max="${MAX_RETIRO_DIAS}" step="1" inputmode="numeric" value="${esc(draft.dias_retiro_leche)}">
+            <input type="text" id="sj-retiro-leche" name="dias_retiro_leche" class="form-input" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(draft.dias_retiro_leche)}">
           </div>
         </div>
 
@@ -837,19 +850,32 @@
     const todayISO = getTodayLocalISO();
     const animalsById = getAnimalsByIdMap();
     const activeAnimals = getActiveAnimals();
-    const lotesSet = new Set();
-    getAvailableLotes(activeAnimals).forEach((l) => lotesSet.add(l));
+    const lotesSeen = new Set();
+    const lotes = [];
+    const pushHistorialLote = (raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const key = normalizeSearchText(clean);
+      if (lotesSeen.has(key)) return;
+      lotesSeen.add(key);
+      lotes.push(clean);
+    };
+    getAvailableLotes(activeAnimals).forEach(pushHistorialLote);
     state.events.forEach((ev) => {
-      const l = String(ev.lote_aplicacion || '').trim();
-      if (l) lotesSet.add(l);
+      const a = animalsById.get(ev.animal_id);
+      const eff = String(ev.lote_aplicacion || (a && a.lote) || '').trim();
+      if (eff) pushHistorialLote(eff);
     });
-    const lotes = Array.from(lotesSet);
 
     const hasSinLote = state.events.some((ev) => {
       const a = animalsById.get(ev.animal_id);
       const eff = String(ev.lote_aplicacion || (a && a.lote) || '').trim();
       return eff === '';
     });
+
+    const histLoteFilterKey = (state.histFilterLote !== 'Todos' && state.histFilterLote !== SIN_LOTE_FILTER_TOKEN)
+      ? normalizeSearchText(state.histFilterLote)
+      : '';
 
     const filtered = state.events.filter((ev) => {
       if (state.histFilterTipo !== 'Todos' && ev.tipo !== state.histFilterTipo) return false;
@@ -858,7 +884,7 @@
       if (state.histFilterLote === SIN_LOTE_FILTER_TOKEN) {
         if (effLote !== '') return false;
       } else if (state.histFilterLote !== 'Todos') {
-        if (effLote !== state.histFilterLote) return false;
+        if (normalizeSearchText(effLote) !== histLoteFilterKey) return false;
       }
       return true;
     }).slice().sort(compareEventDesc);
@@ -873,7 +899,7 @@
 
     const loteOptions = [
       `<option value="Todos"${state.histFilterLote === 'Todos' ? ' selected' : ''}>Todos los lotes</option>`,
-      ...lotes.map((l) => `<option value="${esc(l)}"${state.histFilterLote === l ? ' selected' : ''}>${esc(l)}</option>`),
+      ...lotes.map((l) => `<option value="${esc(l)}"${histLoteFilterKey && normalizeSearchText(l) === histLoteFilterKey ? ' selected' : ''}>${esc(l)}</option>`),
       (hasSinLote || state.histFilterLote === SIN_LOTE_FILTER_TOKEN)
         ? `<option value="${esc(SIN_LOTE_FILTER_TOKEN)}"${state.histFilterLote === SIN_LOTE_FILTER_TOKEN ? ' selected' : ''}>Sin lote asignado</option>`
         : ''
@@ -1097,6 +1123,16 @@
     const tipo = TIPO_LABEL_MAP[draft.tipo] ? draft.tipo : 'otro';
     const producto = String(draft.producto || '').trim();
     const dosis = String(draft.dosis || '').trim();
+    const rcInput = formEl && typeof formEl.querySelector === 'function'
+      ? formEl.querySelector('#sj-retiro-carne')
+      : null;
+    const rlInput = formEl && typeof formEl.querySelector === 'function'
+      ? formEl.querySelector('#sj-retiro-leche')
+      : null;
+    const hasBadRetiroInput = Boolean(
+      (rcInput && rcInput.validity && rcInput.validity.badInput) ||
+      (rlInput && rlInput.validity && rlInput.validity.badInput)
+    );
     const retiroCarne = parseRetiroDias(draft.dias_retiro_carne);
     const retiroLeche = parseRetiroDias(draft.dias_retiro_leche);
     const notas = String(draft.notas || '').trim();
@@ -1116,8 +1152,8 @@
       host.rerenderCurrentView(false);
       return;
     }
-    if (retiroCarne === null || retiroLeche === null) {
-      state.error = `Los días de retiro deben ser números enteros entre 0 y ${MAX_RETIRO_DIAS}.`;
+    if (hasBadRetiroInput || retiroCarne === null || retiroLeche === null) {
+      state.error = `Los días de retiro deben ser números enteros entre 0 y ${MAX_RETIRO_DIAS} (sin signos, decimales ni letras).`;
       host.rerenderCurrentView(false);
       return;
     }
@@ -1178,10 +1214,12 @@
       state.notice = 'Registro sanitario eliminado.';
       await host.refreshStats();
       host.showToast('Registro eliminado.');
+      state.isDeleting = false;
       host.rerenderCurrentView(false);
     } catch (err) {
       state.error = err && err.message ? err.message : 'No se pudo eliminar el registro.';
       host.reportError(err, 'Error eliminando evento sanitario');
+      state.isDeleting = false;
       host.rerenderCurrentView(false);
     } finally {
       state.isDeleting = false;
@@ -1233,11 +1271,11 @@
         <div class="form-grid form-grid--two" style="margin-top:8px;">
           <div class="form-field">
             <label class="form-label" for="fs-retiro-carne">Días retiro carne</label>
-            <input type="number" id="fs-retiro-carne" name="dias_retiro_carne" class="form-input" min="0" max="${MAX_RETIRO_DIAS}" step="1" inputmode="numeric" value="${esc(draft.dias_retiro_carne)}">
+            <input type="text" id="fs-retiro-carne" name="dias_retiro_carne" class="form-input" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(draft.dias_retiro_carne)}">
           </div>
           <div class="form-field">
             <label class="form-label" for="fs-retiro-leche">Días retiro leche</label>
-            <input type="number" id="fs-retiro-leche" name="dias_retiro_leche" class="form-input" min="0" max="${MAX_RETIRO_DIAS}" step="1" inputmode="numeric" value="${esc(draft.dias_retiro_leche)}">
+            <input type="text" id="fs-retiro-leche" name="dias_retiro_leche" class="form-input" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(draft.dias_retiro_leche)}">
           </div>
         </div>
 
@@ -1256,22 +1294,42 @@
     `;
   }
 
+  function isFichaSanidadSessionValid(expectedSession, expectedAnimalId) {
+    if (state.fichaSession !== expectedSession) return false;
+    if (!expectedAnimalId || state.fichaAnimalId !== expectedAnimalId) return false;
+    const panel = typeof document !== 'undefined' ? document.getElementById('ficha-tab-panel') : null;
+    if (!panel || panel.isConnected === false) return false;
+    if (fichaPanelEl && fichaPanelEl !== panel) return false;
+    if (typeof panel.querySelector === 'function') {
+      const card = panel.querySelector('.sanidad-ficha-card');
+      if (!card) return false;
+      if (typeof card.getAttribute === 'function') {
+        const mountedId = card.getAttribute('data-ficha-animal-id');
+        if (mountedId && mountedId !== expectedAnimalId) return false;
+      }
+    }
+    return true;
+  }
+
   function renderAnimalSanidadHTML(animal) {
     if (!animal || !animal.id) return '';
     if (state.fichaAnimalId !== animal.id) {
+      state.fichaSession += 1;
       discardFichaUnsavedChanges();
       state.fichaAnimalId = animal.id;
       state.fichaNotice = '';
     }
 
     if (!state.loaded) {
-      reloadFromDB().then(() => {
-        if (state.fichaAnimalId === animal.id) {
+      const reqSession = state.fichaSession;
+      const targetAnimalId = animal.id;
+      ensureLoaded().then(() => {
+        if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
           refreshFichaSanidadPanel(animal);
         }
       }).catch((err) => host.reportError(err, 'Error cargando sanidad del animal'));
       return `
-        <div class="field-card ficha-detail-panel">
+        <div class="field-card ficha-detail-panel sanidad-ficha-card" data-ficha-panel="sanidad" data-ficha-animal-id="${esc(animal.id)}">
           <p class="form-hint" style="margin:0;">Cargando historial sanitario…</p>
         </div>
       `;
@@ -1337,7 +1395,7 @@
       `;
 
     return `
-      <div class="field-card ficha-detail-panel sanidad-ficha-card">
+      <div class="field-card ficha-detail-panel sanidad-ficha-card" data-ficha-panel="sanidad" data-ficha-animal-id="${esc(animal.id)}">
         <div class="ficha-detail-head">
           <h2 class="field-card__title">Sanidad y Manejo</h2>
           <button type="button" class="btn btn--primary btn--sm no-print" data-action="open-ficha-sanidad-form">+ Registrar evento</button>
@@ -1359,7 +1417,7 @@
     const panel = typeof document !== 'undefined' ? document.getElementById('ficha-tab-panel') : null;
     if (!panel || !animal) return;
     panel.innerHTML = renderAnimalSanidadHTML(animal);
-    bindAnimalSanidadEvents(panel, animal);
+    attachFichaPanelListeners(panel, animal);
   }
 
   function syncFichaDraftFromForm(formEl) {
@@ -1392,6 +1450,16 @@
     const tipo = TIPO_LABEL_MAP[draft.tipo] ? draft.tipo : 'otro';
     const producto = String(draft.producto || '').trim();
     const dosis = String(draft.dosis || '').trim();
+    const rcInput = formEl && typeof formEl.querySelector === 'function'
+      ? formEl.querySelector('#fs-retiro-carne')
+      : null;
+    const rlInput = formEl && typeof formEl.querySelector === 'function'
+      ? formEl.querySelector('#fs-retiro-leche')
+      : null;
+    const hasBadRetiroInput = Boolean(
+      (rcInput && rcInput.validity && rcInput.validity.badInput) ||
+      (rlInput && rlInput.validity && rlInput.validity.badInput)
+    );
     const retiroCarne = parseRetiroDias(draft.dias_retiro_carne);
     const retiroLeche = parseRetiroDias(draft.dias_retiro_leche);
     const notas = String(draft.notas || '').trim();
@@ -1411,8 +1479,8 @@
       refreshFichaSanidadPanel(animal);
       return;
     }
-    if (retiroCarne === null || retiroLeche === null) {
-      state.fichaError = `Los días de retiro deben ser números enteros entre 0 y ${MAX_RETIRO_DIAS}.`;
+    if (hasBadRetiroInput || retiroCarne === null || retiroLeche === null) {
+      state.fichaError = `Los días de retiro deben ser números enteros entre 0 y ${MAX_RETIRO_DIAS} (sin signos, decimales ni letras).`;
       refreshFichaSanidadPanel(animal);
       return;
     }
@@ -1444,8 +1512,10 @@
       }
     }
 
+    const reqSession = state.fichaSession;
+    const targetAnimalId = animal && animal.id ? animal.id : null;
     state.isSaving = true;
-    const btn = document.getElementById('btn-fs-submit');
+    const btn = typeof document !== 'undefined' ? document.getElementById('btn-fs-submit') : null;
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Guardando…';
@@ -1453,41 +1523,69 @@
     try {
       const saved = await DB.put('manejo_sanidad', recordData);
       upsertEventsInMemory(saved);
-      discardFichaUnsavedChanges();
-      state.fichaNotice = wasEdit ? 'Evento sanitario actualizado.' : 'Evento sanitario registrado.';
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        discardFichaUnsavedChanges();
+        state.fichaNotice = wasEdit ? 'Evento sanitario actualizado.' : 'Evento sanitario registrado.';
+      }
       await host.refreshStats();
       host.showToast(wasEdit ? 'Evento actualizado.' : 'Evento registrado.');
-      refreshFichaSanidadPanel(animal);
+      state.isSaving = false;
+      if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
+        refreshFichaSanidadPanel(animal);
+      }
     } catch (err) {
-      state.fichaError = err && err.message ? err.message : 'No se pudo guardar el evento.';
       host.reportError(err, 'Error guardando evento sanitario');
-      refreshFichaSanidadPanel(animal);
+      state.isSaving = false;
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        state.fichaError = err && err.message ? err.message : 'No se pudo guardar el evento.';
+        if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaSanidadPanel(animal);
+        }
+      }
     } finally {
       state.isSaving = false;
-      const curBtn = document.getElementById('btn-fs-submit');
-      if (curBtn) curBtn.disabled = false;
+      if (typeof document !== 'undefined') {
+        const curBtn = document.getElementById('btn-fs-submit');
+        if (curBtn) curBtn.disabled = false;
+        const cancelBtn = typeof document.querySelector === 'function'
+          ? document.querySelector('#ficha-sanidad-form [data-action="close-ficha-sanidad-form"]')
+          : null;
+        if (cancelBtn) cancelBtn.disabled = false;
+      }
     }
   }
 
   async function deleteFichaSanidadEvent(animal, eventId) {
     if (state.isDeleting || !eventId) return;
+    const reqSession = state.fichaSession;
+    const targetAnimalId = animal && animal.id ? animal.id : null;
     state.isDeleting = true;
     try {
       const deletedRec = await DB.softDelete('manejo_sanidad', eventId);
       if (deletedRec) {
         upsertEventsInMemory(deletedRec);
       }
-      if (state.fichaEditingId === eventId) {
-        discardFichaUnsavedChanges();
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        if (state.fichaEditingId === eventId) {
+          discardFichaUnsavedChanges();
+        }
+        state.fichaNotice = 'Evento sanitario eliminado.';
       }
-      state.fichaNotice = 'Evento sanitario eliminado.';
       await host.refreshStats();
       host.showToast('Evento eliminado.');
-      refreshFichaSanidadPanel(animal);
+      state.isDeleting = false;
+      if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
+        refreshFichaSanidadPanel(animal);
+      }
     } catch (err) {
-      state.fichaError = err && err.message ? err.message : 'No se pudo eliminar el evento.';
       host.reportError(err, 'Error eliminando evento sanitario');
-      refreshFichaSanidadPanel(animal);
+      state.isDeleting = false;
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        state.fichaError = err && err.message ? err.message : 'No se pudo eliminar el evento.';
+        if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaSanidadPanel(animal);
+        }
+      }
     } finally {
       state.isDeleting = false;
     }
@@ -1507,7 +1605,7 @@
     fichaPanelChange = null;
   }
 
-  function bindAnimalSanidadEvents(panelEl, animal) {
+  function attachFichaPanelListeners(panelEl, animal) {
     unbindFichaPanelListeners();
     if (!panelEl || !animal) return;
     fichaPanelEl = panelEl;
@@ -1585,6 +1683,8 @@
         const target = state.events.find((r) => r && r.id === recId && r.deleted !== true);
         if (!target) return;
         const startEdit = () => {
+          const parsedCarne = parseRetiroDias(target.dias_retiro_carne);
+          const parsedLeche = parseRetiroDias(target.dias_retiro_leche);
           state.fichaFormOpen = true;
           state.fichaEditingId = target.id;
           state.fichaDraft = {
@@ -1592,8 +1692,8 @@
             tipo: TIPO_LABEL_MAP[target.tipo] ? target.tipo : 'otro',
             producto: target.producto || '',
             dosis: target.dosis || '',
-            dias_retiro_carne: String(parseRetiroDias(target.dias_retiro_carne) ?? 0),
-            dias_retiro_leche: String(parseRetiroDias(target.dias_retiro_leche) ?? 0),
+            dias_retiro_carne: String(parsedCarne === null || parsedCarne === undefined ? 0 : parsedCarne),
+            dias_retiro_leche: String(parsedLeche === null || parsedLeche === undefined ? 0 : parsedLeche),
             notas: target.notas || ''
           };
           state.fichaInitialSnapshot = buildEventDraftSnapshot(state.fichaDraft);
@@ -1643,6 +1743,23 @@
     panelEl.addEventListener('submit', fichaPanelSubmit);
     panelEl.addEventListener('input', fichaPanelInput);
     panelEl.addEventListener('change', fichaPanelChange);
+  }
+
+  function bindAnimalSanidadEvents(panelEl, animal) {
+    unbindFichaPanelListeners();
+    if (!panelEl || !animal) return;
+    state.fichaSession += 1;
+    state.fichaAnimalId = animal.id;
+    attachFichaPanelListeners(panelEl, animal);
+    if (!state.loaded) {
+      const reqSession = state.fichaSession;
+      const targetAnimalId = animal.id;
+      ensureLoaded().then(() => {
+        if (isFichaSanidadSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaSanidadPanel(animal);
+        }
+      }).catch((err) => host.reportError(err, 'Error cargando sanidad del animal'));
+    }
   }
 
   /* ========================================================================
@@ -1864,6 +1981,7 @@
   }
 
   function teardown() {
+    state.fichaSession += 1;
     resetOutletListeners();
     unbindFichaPanelListeners();
     state.activeView = null;

@@ -2613,6 +2613,12 @@
       if (FOTOS.getScopeSize(PHOTO_SCOPE_FICHA) > 0 || state.fichaPhotosAnimalId !== null || state.fichaPhotosLoaded) {
         releaseFichaPhotos();
       }
+      if (global.CG_PESAJES && typeof global.CG_PESAJES.resetFichaState === 'function') {
+        global.CG_PESAJES.resetFichaState();
+      }
+      if (global.CG_SANIDAD && typeof global.CG_SANIDAD.resetFichaState === 'function') {
+        global.CG_SANIDAD.resetFichaState();
+      }
     }
 
     if (viewName === 'hato-lista') {
@@ -3438,6 +3444,53 @@
     }
   }
 
+  function hasFichaSubtabsUnsavedChanges() {
+    if (
+      global.CG_REPRODUCCION &&
+      typeof global.CG_REPRODUCCION.hasCalfModalUnsavedChanges === 'function' &&
+      global.CG_REPRODUCCION.hasCalfModalUnsavedChanges()
+    ) {
+      return true;
+    }
+    if (
+      global.CG_REPRODUCCION &&
+      typeof global.CG_REPRODUCCION.hasFichaUnsavedChanges === 'function' &&
+      global.CG_REPRODUCCION.hasFichaUnsavedChanges()
+    ) {
+      return true;
+    }
+    if (
+      global.CG_PESAJES &&
+      typeof global.CG_PESAJES.hasFichaUnsavedChanges === 'function' &&
+      global.CG_PESAJES.hasFichaUnsavedChanges()
+    ) {
+      return true;
+    }
+    if (
+      global.CG_SANIDAD &&
+      typeof global.CG_SANIDAD.hasFichaUnsavedChanges === 'function' &&
+      global.CG_SANIDAD.hasFichaUnsavedChanges()
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function resetFichaSubtabsState() {
+    if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.discardCalfModalChanges === 'function') {
+      global.CG_REPRODUCCION.discardCalfModalChanges();
+    }
+    if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.resetFichaState === 'function') {
+      global.CG_REPRODUCCION.resetFichaState();
+    }
+    if (global.CG_PESAJES && typeof global.CG_PESAJES.resetFichaState === 'function') {
+      global.CG_PESAJES.resetFichaState();
+    }
+    if (global.CG_SANIDAD && typeof global.CG_SANIDAD.resetFichaState === 'function') {
+      global.CG_SANIDAD.resetFichaState();
+    }
+  }
+
   function bindFichaEvents(outlet) {
     bindFichaInlineForms(outlet);
 
@@ -3448,8 +3501,33 @@
       }
 
       if (e.target.closest('[data-action="edit-ficha"]')) {
-        const ok = await prepareEditMode(state.selectedAnimalId);
-        if (ok) host.navigateToView('hato-nuevo', { keepEditing: true });
+        const targetAnimalId = state.selectedAnimalId;
+        const openEditView = async () => {
+          resetFichaSubtabsState();
+          const ok = await prepareEditMode(targetAnimalId);
+          if (ok) {
+            host.navigateToView('hato-nuevo', { keepEditing: true });
+          }
+        };
+
+        if (hasFichaSubtabsUnsavedChanges()) {
+          if (typeof host.openConfirmModal === 'function') {
+            host.openConfirmModal({
+              pushHistory: true,
+              unwindBeforeLeave: true,
+              title: 'Cambios sin guardar',
+              message: 'Tiene cambios sin guardar en esta ficha. ¿Desea descartarlos y editar el animal?',
+              stayLabel: 'Seguir editando',
+              leaveLabel: 'Descartar y editar',
+              onLeave: () => {
+                openEditView().catch((err) => host.reportError(err, 'Error abriendo edición del animal'));
+              }
+            });
+            return;
+          }
+        }
+
+        await openEditView();
         return;
       }
 

@@ -62,6 +62,7 @@
     jornadaNotice: '',
 
     // Pestaña Peso y GDP en hato-ficha
+    fichaSession: 0,
     fichaAnimalId: null,
     fichaFormOpen: false,
     fichaEditingId: null,
@@ -81,6 +82,7 @@
   let fichaPanelInput = null;
   let fichaPanelChange = null;
   let searchDebounceTimer = null;
+  let activeLoadPromise = null;
 
   /* ========================================================================
      Utilidades Puras de Fecha, Texto, Peso y GDP
@@ -155,7 +157,7 @@
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     if (!trimmed) return null;
-    if (!/^(\d+([.,]\d+)?|[.,]\d+)$/.test(trimmed)) return null;
+    if (!/^\d+([.,]\d{1,2})?$/.test(trimmed)) return null;
     const normalized = trimmed.replace(',', '.');
     const num = Number(normalized);
     if (!Number.isFinite(num) || num <= 0) return null;
@@ -345,9 +347,13 @@
   }
 
   async function ensureLoaded() {
-    if (!state.loaded) {
-      await reloadFromDB();
+    if (state.loaded) return;
+    if (!activeLoadPromise) {
+      activeLoadPromise = reloadFromDB().finally(() => {
+        activeLoadPromise = null;
+      });
     }
+    await activeLoadPromise;
   }
 
   function getAllAnimals() {
@@ -451,6 +457,7 @@
   }
 
   function resetFichaState() {
+    state.fichaSession += 1;
     unbindFichaPanelListeners();
     discardFichaUnsavedChanges();
     state.fichaAnimalId = null;
@@ -476,12 +483,15 @@
   function getFilteredAnimalsForJornada(activeAnimals) {
     const q = normalizeSearchText(state.searchQuery);
     const loteFilter = state.filterLote || 'Todos';
+    const loteFilterKey = (loteFilter !== 'Todos' && loteFilter !== SIN_LOTE_FILTER_TOKEN)
+      ? normalizeSearchText(loteFilter)
+      : '';
     return (activeAnimals || []).filter((a) => {
       const animalLote = String(a.lote || '').trim();
       if (loteFilter === SIN_LOTE_FILTER_TOKEN) {
         if (animalLote !== '') return false;
       } else if (loteFilter !== 'Todos') {
-        if (animalLote !== loteFilter) return false;
+        if (normalizeSearchText(animalLote) !== loteFilterKey) return false;
       }
       if (q) {
         const hay = normalizeSearchText([a.chapeta, a.nombre, a.categoria, animalLote].filter(Boolean).join(' '));
@@ -523,7 +533,7 @@
     const metaText = metaParts.join(' · ');
 
     const rowErrText = hasError
-      ? 'Ingrese un peso válido mayor a 0'
+      ? 'Sin separador de miles; máximo 2 decimales (ej. 450 o 450.5)'
       : (hasHighWarning ? 'Peso alto (> 1200 kg): se pedirá confirmar' : '');
 
     return `
@@ -596,9 +606,12 @@
       return `<option value="${esc(etapa)}"${state.jornadaEtapa === etapa ? ' selected' : ''}>${esc(label)}</option>`;
     }).join('');
 
+    const filterLoteKey = (state.filterLote !== 'Todos' && state.filterLote !== SIN_LOTE_FILTER_TOKEN)
+      ? normalizeSearchText(state.filterLote)
+      : '';
     const loteOptionsHTML = [
       `<option value="Todos"${state.filterLote === 'Todos' ? ' selected' : ''}>Todos los lotes</option>`,
-      ...lotes.map((l) => `<option value="${esc(l)}"${state.filterLote === l ? ' selected' : ''}>${esc(l)}</option>`),
+      ...lotes.map((l) => `<option value="${esc(l)}"${filterLoteKey && normalizeSearchText(l) === filterLoteKey ? ' selected' : ''}>${esc(l)}</option>`),
       (hasSinLote || state.filterLote === SIN_LOTE_FILTER_TOKEN)
         ? `<option value="${esc(SIN_LOTE_FILTER_TOKEN)}"${state.filterLote === SIN_LOTE_FILTER_TOKEN ? ' selected' : ''}>Sin lote asignado</option>`
         : ''
@@ -664,7 +677,7 @@
               ? 'Ningún peso ingresado aún'
               : `${draftCount} ${draftCount === 1 ? 'peso listo para guardar' : 'pesos listos para guardar'}`}
           </span>
-          <span class="form-hint" style="margin:0;">Acepta punto o coma decimal (ej. 345,5).</span>
+          <span class="form-hint" style="margin:0;">No use separador de miles; hasta 2 decimales con punto o coma (ej. 450 o 450.5).</span>
         </div>
         <div class="pesajes-save-bar__actions">
           <button
@@ -723,7 +736,7 @@
     }
     if (msgEl) {
       if (hasError) {
-        msgEl.textContent = 'Ingrese un peso válido mayor a 0';
+        msgEl.textContent = 'Sin separador de miles; máximo 2 decimales (ej. 450 o 450.5)';
         msgEl.className = 'pesajes-row__msg is-error';
         msgEl.hidden = false;
       } else if (hasHigh) {
@@ -817,7 +830,7 @@
     }
 
     if (invalidChapetas.length > 0) {
-      state.jornadaError = `Revise los pesos inválidos en: ${invalidChapetas.join(', ')}. Use números positivos (ej. 345,5).`;
+      state.jornadaError = `Revise los pesos inválidos en: ${invalidChapetas.join(', ')}. No use separador de miles y escriba hasta 2 decimales (ej. 450 o 450.5).`;
       host.rerenderCurrentView(false);
       return;
     }
@@ -858,7 +871,7 @@
     const pointsData = stats.sorted;
     const width = 360;
     const height = 164;
-    const padLeft = 36;
+    const padLeft = 40;
     const padRight = 24;
     const padTop = 24;
     const padBottom = 30;
@@ -891,12 +904,22 @@
     const yMax = maxW + marginW;
     const ySpan = Math.max(1, yMax - yMin);
 
+    const yOfWeight = (w) => (
+      isFlat
+        ? padTop + plotH / 2
+        : padTop + plotH - ((w - yMin) / ySpan) * plotH
+    );
+
+    const formatAxisWeight = (val, forceTwo) => {
+      if (Number.isInteger(val)) return `${val}`;
+      if (forceTwo) return val.toFixed(2).replace(/0$/, '').replace(/\.$/, '');
+      return val.toFixed(1).replace(/\.0$/, '');
+    };
+
     const coords = pointsData.map((pt, idx) => {
       const dOff = diffCalendarDays(firstDate, pt.fecha) || 0;
       const x = padLeft + (dOff / spanDays) * plotW;
-      const y = isFlat
-        ? padTop + plotH / 2
-        : padTop + plotH - ((pt.peso_kg - yMin) / ySpan) * plotH;
+      const y = yOfWeight(pt.peso_kg);
       return {
         x: Math.round(x * 10) / 10,
         y: Math.round(y * 10) / 10,
@@ -929,13 +952,33 @@
       `<circle cx="${c.x}" cy="${c.y}" r="4.2" class="pesajes-chart__dot"><title>${esc(formatWeightKg(c.peso))} · ${esc(formatDateDisplay(c.fecha))}</title></circle>`
     )).join('');
 
-    const gridLines = [0, 0.5, 1].map((frac) => {
-      const gy = Math.round((padTop + plotH * frac) * 10) / 10;
-      return `<line x1="${padLeft}" y1="${gy}" x2="${width - padRight}" y2="${gy}" class="pesajes-chart__grid"/>`;
-    }).join('');
+    let gridYs;
+    let axisLabelsSVG;
+    if (isFlat) {
+      const yMidPos = Math.round((padTop + plotH / 2) * 10) / 10;
+      gridYs = [padTop, yMidPos, padTop + plotH];
+      const midAxisLabel = formatAxisWeight(minW, false);
+      axisLabelsSVG = `<text x="${padLeft - 6}" y="${Math.round((yMidPos + 3.5) * 10) / 10}" text-anchor="end" class="pesajes-chart__axis">${esc(midAxisLabel)}</text>`;
+    } else {
+      const yMaxPos = Math.round(yOfWeight(maxW) * 10) / 10;
+      const yMinPos = Math.round(yOfWeight(minW) * 10) / 10;
+      const yMidPos = Math.round(((yMaxPos + yMinPos) / 2) * 10) / 10;
+      gridYs = [yMaxPos, yMidPos, yMinPos];
+      let maxAxisLabel = formatAxisWeight(maxW, false);
+      let minAxisLabel = formatAxisWeight(minW, false);
+      if (maxAxisLabel === minAxisLabel) {
+        maxAxisLabel = formatAxisWeight(maxW, true);
+        minAxisLabel = formatAxisWeight(minW, true);
+      }
+      axisLabelsSVG = [
+        `<text x="${padLeft - 6}" y="${Math.round((yMaxPos + 3.5) * 10) / 10}" text-anchor="end" class="pesajes-chart__axis">${esc(maxAxisLabel)}</text>`,
+        `<text x="${padLeft - 6}" y="${Math.round((yMinPos + 3.5) * 10) / 10}" text-anchor="end" class="pesajes-chart__axis">${esc(minAxisLabel)}</text>`
+      ].join('');
+    }
 
-    const maxAxisLabel = Number.isInteger(maxW) ? `${maxW}` : `${maxW.toFixed(0)}`;
-    const minAxisLabel = Number.isInteger(minW) ? `${minW}` : `${minW.toFixed(0)}`;
+    const gridLines = gridYs.map((gy) => (
+      `<line x1="${padLeft}" y1="${gy}" x2="${width - padRight}" y2="${gy}" class="pesajes-chart__grid"/>`
+    )).join('');
 
     return `
       <div class="pesajes-chart-wrap">
@@ -945,8 +988,7 @@
         </div>
         <svg class="pesajes-chart" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Gráfica de peso desde ${esc(formatDateDisplay(firstDate))} hasta ${esc(formatDateDisplay(lastDate))}, mínimo ${esc(formatWeightKg(minW))}, máximo ${esc(formatWeightKg(maxW))}">
           ${gridLines}
-          <text x="${padLeft - 6}" y="${padTop + 4}" text-anchor="end" class="pesajes-chart__axis">${esc(maxAxisLabel)}</text>
-          <text x="${padLeft - 6}" y="${padTop + plotH + 4}" text-anchor="end" class="pesajes-chart__axis">${esc(minAxisLabel)}</text>
+          ${axisLabelsSVG}
           <polyline points="${polylinePoints}" class="pesajes-chart__line" fill="none"/>
           ${circlesSVG}
           ${labelsSVG}
@@ -1030,22 +1072,42 @@
     `;
   }
 
+  function isFichaPesoSessionValid(expectedSession, expectedAnimalId) {
+    if (state.fichaSession !== expectedSession) return false;
+    if (!expectedAnimalId || state.fichaAnimalId !== expectedAnimalId) return false;
+    const panel = typeof document !== 'undefined' ? document.getElementById('ficha-tab-panel') : null;
+    if (!panel || panel.isConnected === false) return false;
+    if (fichaPanelEl && fichaPanelEl !== panel) return false;
+    if (typeof panel.querySelector === 'function') {
+      const card = panel.querySelector('.pesajes-ficha-card');
+      if (!card) return false;
+      if (typeof card.getAttribute === 'function') {
+        const mountedId = card.getAttribute('data-ficha-animal-id');
+        if (mountedId && mountedId !== expectedAnimalId) return false;
+      }
+    }
+    return true;
+  }
+
   function renderAnimalPesoHTML(animal) {
     if (!animal || !animal.id) return '';
     if (state.fichaAnimalId !== animal.id) {
+      state.fichaSession += 1;
       discardFichaUnsavedChanges();
       state.fichaAnimalId = animal.id;
       state.fichaNotice = '';
     }
 
     if (!state.loaded) {
-      reloadFromDB().then(() => {
-        if (state.fichaAnimalId === animal.id) {
+      const reqSession = state.fichaSession;
+      const targetAnimalId = animal.id;
+      ensureLoaded().then(() => {
+        if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
           refreshFichaPesoPanel(animal);
         }
       }).catch((err) => host.reportError(err, 'Error cargando pesajes del animal'));
       return `
-        <div class="field-card ficha-detail-panel">
+        <div class="field-card ficha-detail-panel pesajes-ficha-card" data-ficha-panel="peso" data-ficha-animal-id="${esc(animal.id)}">
           <p class="form-hint" style="margin:0;">Cargando pesajes…</p>
         </div>
       `;
@@ -1087,7 +1149,7 @@
       `;
 
     return `
-      <div class="field-card ficha-detail-panel pesajes-ficha-card">
+      <div class="field-card ficha-detail-panel pesajes-ficha-card" data-ficha-panel="peso" data-ficha-animal-id="${esc(animal.id)}">
         <div class="ficha-detail-head">
           <h2 class="field-card__title">Peso y GDP</h2>
           <button type="button" class="btn btn--primary btn--sm no-print" data-action="open-ficha-peso-form">+ Registrar peso</button>
@@ -1137,13 +1199,16 @@
     const panel = typeof document !== 'undefined' ? document.getElementById('ficha-tab-panel') : null;
     if (!panel || !animal) return;
     panel.innerHTML = renderAnimalPesoHTML(animal);
-    bindAnimalPesoEvents(panel, animal);
+    attachFichaPanelListeners(panel, animal);
   }
 
   async function commitFichaPeso(animal, recordData) {
     if (state.isSaving) return;
+    const reqSession = state.fichaSession;
+    const targetAnimalId = animal && animal.id ? animal.id : null;
+    const wasEdit = Boolean(state.fichaEditingId);
     state.isSaving = true;
-    const submitBtn = document.getElementById('btn-ficha-peso-submit');
+    const submitBtn = typeof document !== 'undefined' ? document.getElementById('btn-ficha-peso-submit') : null;
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.textContent = 'Guardando…';
@@ -1151,20 +1216,35 @@
     try {
       const saved = await DB.put('pesajes', recordData);
       upsertPesajesInMemory(saved);
-      const wasEdit = Boolean(state.fichaEditingId);
-      discardFichaUnsavedChanges();
-      state.fichaNotice = wasEdit ? 'Pesaje actualizado.' : 'Pesaje registrado correctamente.';
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        discardFichaUnsavedChanges();
+        state.fichaNotice = wasEdit ? 'Pesaje actualizado.' : 'Pesaje registrado correctamente.';
+      }
       await host.refreshStats();
       host.showToast(wasEdit ? 'Pesaje actualizado.' : 'Pesaje registrado.');
-      refreshFichaPesoPanel(animal);
+      state.isSaving = false;
+      if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
+        refreshFichaPesoPanel(animal);
+      }
     } catch (err) {
-      state.fichaError = err && err.message ? err.message : 'No se pudo guardar el pesaje.';
       host.reportError(err, 'Error guardando pesaje del animal');
-      refreshFichaPesoPanel(animal);
+      state.isSaving = false;
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        state.fichaError = err && err.message ? err.message : 'No se pudo guardar el pesaje.';
+        if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaPesoPanel(animal);
+        }
+      }
     } finally {
       state.isSaving = false;
-      const curBtn = document.getElementById('btn-ficha-peso-submit');
-      if (curBtn) curBtn.disabled = false;
+      if (typeof document !== 'undefined') {
+        const curBtn = document.getElementById('btn-ficha-peso-submit');
+        if (curBtn) curBtn.disabled = false;
+        const cancelBtn = typeof document.querySelector === 'function'
+          ? document.querySelector('#ficha-peso-form [data-action="close-ficha-peso-form"]')
+          : null;
+        if (cancelBtn) cancelBtn.disabled = false;
+      }
     }
   }
 
@@ -1204,7 +1284,7 @@
     }
     const pesoKg = parseWeightKg(rawKg);
     if (pesoKg === null) {
-      state.fichaError = 'Ingrese un peso positivo válido (acepta punto o coma decimal, ej. 345,5).';
+      state.fichaError = 'Ingrese un peso mayor a 0 sin separador de miles y con hasta 2 decimales (ej. 450 o 450.5).';
       refreshFichaPesoPanel(animal);
       return;
     }
@@ -1247,23 +1327,35 @@
 
   async function deleteFichaPesaje(animal, pesajeId) {
     if (state.isDeleting || !pesajeId) return;
+    const reqSession = state.fichaSession;
+    const targetAnimalId = animal && animal.id ? animal.id : null;
     state.isDeleting = true;
     try {
       const deletedRec = await DB.softDelete('pesajes', pesajeId);
       if (deletedRec) {
         upsertPesajesInMemory(deletedRec);
       }
-      if (state.fichaEditingId === pesajeId) {
-        discardFichaUnsavedChanges();
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        if (state.fichaEditingId === pesajeId) {
+          discardFichaUnsavedChanges();
+        }
+        state.fichaNotice = 'Pesaje eliminado del historial.';
       }
-      state.fichaNotice = 'Pesaje eliminado del historial.';
       await host.refreshStats();
       host.showToast('Pesaje eliminado.');
-      refreshFichaPesoPanel(animal);
+      state.isDeleting = false;
+      if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
+        refreshFichaPesoPanel(animal);
+      }
     } catch (err) {
-      state.fichaError = err && err.message ? err.message : 'No se pudo eliminar el pesaje.';
       host.reportError(err, 'Error eliminando pesaje');
-      refreshFichaPesoPanel(animal);
+      state.isDeleting = false;
+      if (state.fichaSession === reqSession && state.fichaAnimalId === targetAnimalId) {
+        state.fichaError = err && err.message ? err.message : 'No se pudo eliminar el pesaje.';
+        if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaPesoPanel(animal);
+        }
+      }
     } finally {
       state.isDeleting = false;
     }
@@ -1283,7 +1375,7 @@
     fichaPanelChange = null;
   }
 
-  function bindAnimalPesoEvents(panelEl, animal) {
+  function attachFichaPanelListeners(panelEl, animal) {
     unbindFichaPanelListeners();
     if (!panelEl || !animal) return;
 
@@ -1421,6 +1513,23 @@
     panelEl.addEventListener('submit', fichaPanelSubmit);
     panelEl.addEventListener('input', fichaPanelInput);
     panelEl.addEventListener('change', fichaPanelChange);
+  }
+
+  function bindAnimalPesoEvents(panelEl, animal) {
+    unbindFichaPanelListeners();
+    if (!panelEl || !animal) return;
+    state.fichaSession += 1;
+    state.fichaAnimalId = animal.id;
+    attachFichaPanelListeners(panelEl, animal);
+    if (!state.loaded) {
+      const reqSession = state.fichaSession;
+      const targetAnimalId = animal.id;
+      ensureLoaded().then(() => {
+        if (isFichaPesoSessionValid(reqSession, targetAnimalId)) {
+          refreshFichaPesoPanel(animal);
+        }
+      }).catch((err) => host.reportError(err, 'Error cargando pesajes del animal'));
+    }
   }
 
   /* ========================================================================
@@ -1601,6 +1710,7 @@
   }
 
   function teardown() {
+    state.fichaSession += 1;
     resetOutletListeners();
     unbindFichaPanelListeners();
     state.activeView = null;

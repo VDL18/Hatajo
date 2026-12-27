@@ -6522,6 +6522,14 @@ select.form-input option,
   stroke-width: 2.4;
 }
 
+[data-theme="oscuro"] .pesajes-chart__line {
+  stroke: var(--accent-text);
+}
+
+[data-theme="oscuro"] .pesajes-chart__dot {
+  stroke: var(--accent-text);
+}
+
 .pesajes-chart__val {
   fill: var(--text-primary);
   font-size: 10.5px;
