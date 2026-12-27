@@ -750,11 +750,9 @@
 
     if (isDrawerOpen()) return;
 
-    // Expandir automáticamente el módulo de la vista activa
-    const activeViewDef = VIEWS[state.currentView];
-    if (activeViewDef) {
-      expandAccordionModule(activeViewDef.module, true);
-    }
+    collapseAllAccordionModules();
+    const drawerBody = drawer.querySelector('.drawer__body');
+    if (drawerBody) drawerBody.scrollTop = 0;
 
     drawer.classList.add('is-open');
     drawer.setAttribute('aria-hidden', 'false');
@@ -777,6 +775,7 @@
     if (!drawer.classList.contains('is-open')) return;
 
     drawer.classList.remove('is-open');
+    collapseAllAccordionModules();
     drawer.setAttribute('aria-hidden', 'true');
     backdrop.classList.remove('is-visible');
     document.body.classList.remove('drawer-open');
@@ -790,25 +789,21 @@
     }
   }
 
-  function expandAccordionModule(moduleId, forceExpandOnly = false) {
+  function collapseAllAccordionModules() {
+    document.querySelectorAll('#nav-drawer .accordion-group[data-accordion-module]').forEach((group) => {
+      group.classList.remove('is-expanded');
+      const trigger = group.querySelector('.accordion-trigger');
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function toggleAccordionModule(moduleId) {
     const group = document.querySelector(`.accordion-group[data-accordion-module="${moduleId}"]`);
     if (!group) return;
     const trigger = group.querySelector('.accordion-trigger');
-    const currentlyExpanded = group.classList.contains('is-expanded');
-
-    if (forceExpandOnly) {
-      group.classList.add('is-expanded');
-      if (trigger) trigger.setAttribute('aria-expanded', 'true');
-      return;
-    }
-
-    if (currentlyExpanded) {
-      group.classList.remove('is-expanded');
-      if (trigger) trigger.setAttribute('aria-expanded', 'false');
-    } else {
-      group.classList.add('is-expanded');
-      if (trigger) trigger.setAttribute('aria-expanded', 'true');
-    }
+    const willExpand = !group.classList.contains('is-expanded');
+    group.classList.toggle('is-expanded', willExpand);
+    if (trigger) trigger.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
   }
 
   /* ========================================================================
@@ -2779,12 +2774,13 @@
     });
 
     // Acordeón de los 5 módulos dentro del drawer
+    collapseAllAccordionModules();
     document.querySelectorAll('.accordion-group[data-accordion-module]').forEach((group) => {
       const moduleId = group.getAttribute('data-accordion-module');
       const trigger = group.querySelector('.accordion-trigger');
       if (trigger && moduleId) {
         trigger.addEventListener('click', () => {
-          expandAccordionModule(moduleId, false);
+          toggleAccordionModule(moduleId);
         });
       }
     });
