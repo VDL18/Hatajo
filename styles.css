@@ -6209,6 +6209,657 @@ select.form-input option,
 }
 
 /* ==========================================================================
+   Módulos Pesajes y GDP, Sanidad y Retiros Sanitarios
+   Solo variables CSS de los 4 temas · Uso táctil en corral
+   ========================================================================== */
+
+/* Tarjeta compacta de retiros sanitarios en Inicio */
+.inicio-retiros-card--clear {
+  padding: 10px 14px;
+}
+
+.inicio-retiros-clear-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.inicio-retiros-clear-row__body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inicio-retiros-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background-color: var(--ok-primary);
+  flex-shrink: 0;
+}
+
+.inicio-retiros-card--alert {
+  border-color: var(--danger-soft-border);
+  border-left: 4px solid var(--danger-primary);
+}
+
+/* Pesajes — Jornada en manga */
+.pesajes-controls-card {
+  margin-bottom: 12px;
+}
+
+.pesajes-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background-color: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  position: sticky;
+  top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px) + 6px);
+  z-index: 20;
+}
+
+.pesajes-save-bar__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pesajes-save-bar__count {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pesajes-save-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pesajes-list {
+  display: grid;
+  gap: 8px;
+}
+
+.pesajes-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.pesajes-row.is-filled {
+  border-color: var(--accent-soft-border);
+  background-color: var(--accent-soft);
+}
+
+.pesajes-row.is-high {
+  border-color: var(--warn-border);
+  background-color: var(--earth-soft);
+}
+
+.pesajes-row.has-error {
+  border-color: var(--danger-border);
+  background-color: var(--danger-soft);
+}
+
+.pesajes-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pesajes-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pesajes-row__chapeta {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pesajes-row__nombre {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pesajes-row__meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.pesajes-row__last {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pesajes-row__last--empty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pesajes-inline-gdp {
+  font-weight: 800;
+  color: var(--ok-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pesajes-inline-gdp.is-negative {
+  color: var(--danger-text);
+}
+
+.pesajes-row__msg {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.pesajes-row__msg.is-error {
+  color: var(--danger-text);
+}
+
+.pesajes-row__msg.is-warn {
+  color: var(--earth-soft-text);
+}
+
+.pesajes-row__input-wrap {
+  position: relative;
+  width: 108px;
+  flex-shrink: 0;
+}
+
+.pesajes-row__input {
+  min-height: 48px;
+  padding-right: 30px;
+  text-align: right;
+  font-weight: 800;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pesajes-row__unit {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* Pesajes — Ficha del animal (KPIs + Gráfica SVG + Historial) */
+.pesajes-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 420px) {
+  .pesajes-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pesajes-kpi {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pesajes-kpi--danger {
+  background-color: var(--danger-soft);
+  border-color: var(--danger-soft-border);
+}
+
+.pesajes-kpi__label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.pesajes-kpi__val {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.pesajes-kpi--danger .pesajes-kpi__val,
+.pesajes-kpi--danger .pesajes-kpi__sub {
+  color: var(--danger-text);
+}
+
+.pesajes-kpi__sub {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pesajes-chart-wrap {
+  margin-bottom: 12px;
+  padding: 10px 10px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface);
+}
+
+.pesajes-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 4px;
+}
+
+.pesajes-chart-head__title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.pesajes-chart-head__span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.pesajes-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pesajes-chart__grid {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.pesajes-chart__line {
+  stroke: var(--accent-primary);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.pesajes-chart__dot {
+  fill: var(--surface);
+  stroke: var(--accent-primary);
+  stroke-width: 2.4;
+}
+
+.pesajes-chart__val {
+  fill: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 800;
+  font-family: var(--font-sans);
+}
+
+.pesajes-chart__axis,
+.pesajes-chart__date {
+  fill: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-family: var(--font-sans);
+}
+
+.pesajes-ficha-form,
+.sanidad-ficha-form {
+  margin-bottom: 12px;
+}
+
+.pesajes-history-list,
+.sanidad-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+.pesajes-history-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sunken);
+}
+
+.pesajes-history-item__body {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.pesajes-history-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.pesajes-history-item__kg {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pesajes-history-item__date {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.pesajes-history-item__notes {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.pesajes-history-item__actions,
+.sanidad-history-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Sanidad — Tabs, Retiros, Jornada e Historial */
+.sanidad-tabs-wrap {
+  margin-bottom: 12px;
+}
+
+.sanidad-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background-color: var(--danger-primary);
+  color: var(--danger-on-primary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sanidad-summary-card,
+.sanidad-filters-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.sanidad-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sanidad-list {
+  display: grid;
+  gap: 8px;
+}
+
+.sanidad-retiro-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--danger-soft-border);
+  border-left: 4px solid var(--danger-primary);
+  background-color: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+}
+
+.sanidad-retiro-card:hover,
+.sanidad-retiro-card:focus-visible {
+  background-color: var(--danger-soft);
+}
+
+.sanidad-retiro-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sanidad-retiro-card__id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 1rem;
+}
+
+.sanidad-retiro-card__arrow {
+  font-size: 1.3rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.sanidad-retiro-card__meta {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.sanidad-retiro-card__pills {
+  display: grid;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.sanidad-retiro-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.sanidad-retiro-detail {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.sanidad-selected-pill {
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent-soft-text);
+  border: 1px solid var(--accent-soft-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.sanidad-checklist {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.sanidad-check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sunken);
+  cursor: pointer;
+}
+
+.sanidad-check-row.is-checked {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+}
+
+.sanidad-check-row__box {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  accent-color: var(--accent-primary);
+}
+
+.sanidad-check-row__info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sanidad-check-row__info strong {
+  font-size: 0.94rem;
+  color: var(--text-primary);
+}
+
+.sanidad-check-row__info span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.sanidad-event-card {
+  padding: 12px 14px;
+}
+
+.sanidad-event-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sanidad-event-card__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sanidad-event-card__meta {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.sanidad-batch-tag {
+  font-weight: 700;
+  color: var(--earth-text);
+}
+
+.sanidad-event-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.sanidad-event-card__notes {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.sanidad-withdrawal-banner {
+  margin-bottom: 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background-color: var(--danger-soft);
+  border: 1px solid var(--danger-soft-border);
+  border-left: 4px solid var(--danger-primary);
+  color: var(--danger-text);
+}
+
+.sanidad-withdrawal-banner__title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+.sanidad-withdrawal-banner__body {
+  font-size: 0.85rem;
+  line-height: 1.45;
+  display: grid;
+  gap: 2px;
+}
+
+.sanidad-history-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sunken);
+}
+
+.sanidad-history-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.sanidad-history-item__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sanidad-history-item__date {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.sanidad-history-item__actions {
+  margin-top: 8px;
+}
+
+/* ==========================================================================
    Vista Imprimible / PDF Offline (@media print)
    ========================================================================== */
 
@@ -6348,12 +6999,50 @@ select.form-input option,
   .lightbox,
   #cg-confirm-modal,
   .ficha-tabs-wrap,
+  .sanidad-tabs-wrap,
+  .pesajes-save-bar,
+  .pesajes-controls-card,
+  .sanidad-filters-card,
   .informes-tabs-wrap,
   .informes-toolbar,
   .informes-filters,
   .informes-kpis-link,
   .no-print {
     display: none !important;
+  }
+
+  .pesajes-chart-wrap,
+  .pesajes-kpi,
+  .sanidad-withdrawal-banner,
+  .sanidad-retiro-card,
+  .sanidad-event-card,
+  .sanidad-history-item,
+  .pesajes-history-item {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-color: #666666 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .pesajes-chart__line {
+    stroke: #111111 !important;
+  }
+
+  .pesajes-chart__dot {
+    fill: #ffffff !important;
+    stroke: #111111 !important;
+  }
+
+  .pesajes-chart__val,
+  .pesajes-chart__axis,
+  .pesajes-chart__date {
+    fill: #111111 !important;
+  }
+
+  .pesajes-chart__grid {
+    stroke: #bbbbbb !important;
   }
 
   .main-container {

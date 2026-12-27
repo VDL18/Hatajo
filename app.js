@@ -41,7 +41,7 @@
       label: 'Manejo y Sanidad',
       shortLabel: 'Manejo',
       defaultView: 'manejo-pesajes',
-      views: ['manejo-pesajes', 'manejo-lotes', 'manejo-calendario', 'manejo-potreros']
+      views: ['manejo-pesajes', 'manejo-sanidad', 'manejo-potreros']
     },
     reportes: {
       id: 'reportes',
@@ -82,9 +82,8 @@
       module: 'inicio',
       title: 'Retiros sanitarios',
       shortTitle: 'Retiros sanitarios',
-      phase: 4,
-      stores: ['manejo_sanidad'],
-      summary: 'Días de retiro vigentes en leche y carne tras tratamientos aplicados.'
+      functional: true,
+      stores: ['manejo_sanidad']
     },
 
     // 2. Hato (Inventario)
@@ -182,25 +181,29 @@
       module: 'manejo',
       title: 'Pesajes y GDP',
       shortTitle: 'Pesajes y GDP',
-      phase: 4,
-      stores: ['pesajes', 'animales'],
-      summary: 'Peso en báscula y ganancia diaria de peso (GDP) por animal o lote.'
+      functional: true,
+      stores: ['pesajes', 'animales']
+    },
+    'manejo-sanidad': {
+      module: 'manejo',
+      title: 'Sanidad y Manejo',
+      shortTitle: 'Sanidad',
+      functional: true,
+      stores: ['manejo_sanidad', 'animales']
     },
     'manejo-lotes': {
       module: 'manejo',
       title: 'Eventos por lote',
       shortTitle: 'Eventos por lote',
-      phase: 4,
-      stores: ['manejo_sanidad', 'animales'],
-      summary: 'Registro rápido de purgas, baños, vitaminas o vacunas a todo un lote.'
+      functional: true,
+      stores: ['manejo_sanidad', 'animales']
     },
     'manejo-calendario': {
       module: 'manejo',
       title: 'Calendario sanitario',
       shortTitle: 'Calendario sanitario',
-      phase: 4,
-      stores: ['manejo_sanidad'],
-      summary: 'Fechas de ciclos de vacunación, desparasitación y controles del hato.'
+      functional: true,
+      stores: ['manejo_sanidad']
     },
     'manejo-potreros': {
       module: 'manejo',
@@ -1415,6 +1418,83 @@
     `;
   }
 
+  function renderInicioRetirosCardHTML() {
+    const sanidadMod = getRegisteredModule('sanidad');
+    const summary = sanidadMod && typeof sanidadMod.getInicioRetirosSummary === 'function'
+      ? sanidadMod.getInicioRetirosSummary()
+      : { totalAnimals: 0, carneCount: 0, lecheCount: 0, items: [] };
+
+    if (!summary || summary.totalAnimals === 0) {
+      return `
+        <article class="field-card inicio-retiros-card inicio-retiros-card--clear">
+          <div class="inicio-retiros-clear-row">
+            <div class="inicio-retiros-clear-row__body">
+              <span class="inicio-retiros-dot" aria-hidden="true"></span>
+              <span><strong>Retiros sanitarios activos</strong> · Ninguno hoy</span>
+            </div>
+            <button type="button" class="btn-link" data-goto-view="inicio-retiros">Sanidad →</button>
+          </div>
+        </article>
+      `;
+    }
+
+    const topItems = Array.isArray(summary.items) ? summary.items.slice(0, 5) : [];
+    const remaining = Math.max(0, summary.totalAnimals - topItems.length);
+    const totalLabel = summary.totalAnimals === 1
+      ? '1 animal en retiro'
+      : `${summary.totalAnimals} animales en retiro`;
+
+    return `
+      <article class="field-card inicio-retiros-card inicio-retiros-card--alert">
+        <div class="field-card__header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="field-card__title">Retiros sanitarios activos</h2>
+            <p class="field-card__subtitle" style="margin-top:2px;">
+              ${escapeHTML(`${summary.carneCount} carne · ${summary.lecheCount} leche`)}
+            </p>
+          </div>
+          <span class="inicio-agenda-count is-overdue">${escapeHTML(totalLabel)}</span>
+        </div>
+
+        <div class="inicio-agenda-list" role="list">
+          ${topItems.map((it) => {
+            const a = it.animal || {};
+            const detailParts = [];
+            if (it.carne) {
+              detailParts.push(`Carne ${it.carne.diasRestantes} d (${it.carne.producto || 'Trat.'})`);
+            }
+            if (it.leche) {
+              detailParts.push(`Leche ${it.leche.diasRestantes} d (${it.leche.producto || 'Trat.'})`);
+            }
+            const pillDias = it.minDiasRestantes === 1 ? '1 día' : `${it.minDiasRestantes} días`;
+            return `
+              <button
+                type="button"
+                class="repro-agenda-item inicio-agenda-item repro-agenda-item--danger"
+                data-inicio-retiro-animal="${escapeHTML(it.animal_id)}"
+                role="listitem"
+              >
+                <div class="repro-agenda-item__body">
+                  <strong>#${escapeHTML(a.chapeta || '')}${a.nombre ? ` · ${escapeHTML(a.nombre)}` : ''}</strong>
+                  <span>${escapeHTML(detailParts.join(' · '))}</span>
+                </div>
+                <span class="repro-pill repro-pill--danger">${escapeHTML(pillDias)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        ${remaining > 0 ? `<p class="inicio-agenda-more">+ ${remaining} ${remaining === 1 ? 'animal más' : 'animales más'} en retiro.</p>` : ''}
+
+        <div class="btn-row" style="margin-top: 12px;">
+          <button type="button" class="btn btn--danger-outline btn--sm" data-goto-view="inicio-retiros">
+            <span>Ver retiros activos</span>
+          </button>
+        </div>
+      </article>
+    `;
+  }
+
   function renderInicioDashboardView() {
     const hatoMod = getRegisteredModule('hato');
     const summary = hatoMod && typeof hatoMod.getHerdSummary === 'function'
@@ -1463,6 +1543,8 @@
           </div>
         ` : ''}
       </article>
+
+      ${renderInicioRetirosCardHTML()}
 
       ${renderInicioAgendaCardHTML()}
 
@@ -1768,6 +1850,21 @@
           } else {
             navigateToView('repro-agenda');
           }
+        });
+      });
+
+      outlet.querySelectorAll('[data-inicio-retiro-animal]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const animalId = btn.getAttribute('data-inicio-retiro-animal');
+          if (!animalId) {
+            navigateToView('inicio-retiros');
+            return;
+          }
+          const hatoMod = getRegisteredModule('hato');
+          if (hatoMod && typeof hatoMod.setSelectedAnimalId === 'function') {
+            hatoMod.setSelectedAnimalId(animalId, 'hato-lista', { tab: 'sanidad' });
+          }
+          navigateToView('hato-ficha', { params: { animalId, returnView: 'hato-lista' } });
         });
       });
     }
@@ -2314,12 +2411,48 @@
       'repro-iatf': { target: 'repro-celos', focus: 'iatf' },
       'inicio-iatf': { target: 'repro-celos', focus: 'iatf' },
       'inicio-partos': { target: 'repro-agenda', focus: 'partos' },
-      'reportes-prenez': { target: 'repro-agenda', focus: 'kpis' }
+      'reportes-prenez': { target: 'repro-agenda', focus: 'kpis' },
+      'inicio-retiros': { target: 'manejo-sanidad', module: 'sanidad', tab: 'retiros' },
+      'manejo-lotes': { target: 'manejo-sanidad', module: 'sanidad', tab: 'jornada' },
+      'manejo-calendario': { target: 'manejo-sanidad', module: 'sanidad', tab: 'historial' }
     };
     const alias = Object.prototype.hasOwnProperty.call(ROUTE_ALIASES, viewId)
       ? ROUTE_ALIASES[viewId]
       : null;
     if (alias) {
+      if (alias.module === 'sanidad' && alias.tab) {
+        const sanidadMod = getRegisteredModule('sanidad');
+        if (state.currentView === alias.target) {
+          const hadDrawerOverlayHistory = Boolean(
+            isDrawerOpen() &&
+            historySteps > 0 &&
+            history.state &&
+            history.state.__cgHistory &&
+            history.state.overlay === 'drawer'
+          );
+          const willConfirm = Boolean(
+            sanidadMod &&
+            typeof sanidadMod.hasUnsavedChanges === 'function' &&
+            sanidadMod.hasUnsavedChanges()
+          );
+          if (isDrawerOpen()) {
+            closeDrawer(false, { syncHistory: !willConfirm });
+          }
+          if (sanidadMod && typeof sanidadMod.requestTabChange === 'function') {
+            sanidadMod.requestTabChange(alias.tab, {
+              reuseCurrentOverlaySlot: willConfirm && hadDrawerOverlayHistory
+            });
+          }
+          if (typeof options.onComplete === 'function') {
+            options.onComplete();
+          }
+          return;
+        }
+        const mergedSanidadOptions = Object.assign({}, options, { initialTab: alias.tab });
+        navigateToView(alias.target, mergedSanidadOptions);
+        return;
+      }
+
       const userOnComplete = typeof options.onComplete === 'function' ? options.onComplete : null;
       const mergedOptions = Object.assign({}, options, {
         onComplete: () => {
@@ -3013,6 +3146,14 @@
 
     if (window.CG_REPRODUCCION) {
       registerModule(window.CG_REPRODUCCION);
+    }
+
+    if (window.CG_PESAJES) {
+      registerModule(window.CG_PESAJES);
+    }
+
+    if (window.CG_SANIDAD) {
+      registerModule(window.CG_SANIDAD);
     }
 
     if (window.CG_INFORMES) {

@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'control-ganadero-static-v2.14.2';
+const CACHE_VERSION = 'control-ganadero-static-v2.15.0';
 
 const STATIC_ASSETS = [
   './',
@@ -18,6 +18,8 @@ const STATIC_ASSETS = [
   './repro_analytics.js',
   './iatf.js',
   './reproduccion.js',
+  './pesajes.js',
+  './sanidad.js',
   './informes.js',
   './app.js',
   './manifest.json',

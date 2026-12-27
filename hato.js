@@ -789,6 +789,12 @@
     state.fichaNotice = '';
     if (changedAnimal) {
       releaseFichaPhotos();
+      if (global.CG_PESAJES && typeof global.CG_PESAJES.resetFichaState === 'function') {
+        global.CG_PESAJES.resetFichaState();
+      }
+      if (global.CG_SANIDAD && typeof global.CG_SANIDAD.resetFichaState === 'function') {
+        global.CG_SANIDAD.resetFichaState();
+      }
     }
   }
 
@@ -1858,6 +1864,9 @@
     }
 
     if (activeTab === 'peso') {
+      if (global.CG_PESAJES && typeof global.CG_PESAJES.renderAnimalPesoHTML === 'function') {
+        return global.CG_PESAJES.renderAnimalPesoHTML(animal);
+      }
       return `
         <div class="field-card ficha-empty-tab">
           <div class="ficha-empty-tab__icon" aria-hidden="true">${buildWeightIconSVG('')}</div>
@@ -1868,6 +1877,9 @@
     }
 
     if (activeTab === 'sanidad') {
+      if (global.CG_SANIDAD && typeof global.CG_SANIDAD.renderAnimalSanidadHTML === 'function') {
+        return global.CG_SANIDAD.renderAnimalSanidadHTML(animal);
+      }
       return `
         <div class="field-card ficha-empty-tab">
           <div class="ficha-empty-tab__icon" aria-hidden="true">${buildHealthIconSVG('')}</div>
@@ -3411,6 +3423,18 @@
       if (panel && animal) {
         global.CG_REPRODUCCION.bindAnimalCicloEvents(panel, animal);
       }
+    } else if (state.fichaTab === 'peso' && global.CG_PESAJES && typeof global.CG_PESAJES.bindAnimalPesoEvents === 'function') {
+      const panel = outlet.querySelector('#ficha-tab-panel');
+      const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
+      if (panel && animal) {
+        global.CG_PESAJES.bindAnimalPesoEvents(panel, animal);
+      }
+    } else if (state.fichaTab === 'sanidad' && global.CG_SANIDAD && typeof global.CG_SANIDAD.bindAnimalSanidadEvents === 'function') {
+      const panel = outlet.querySelector('#ficha-tab-panel');
+      const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
+      if (panel && animal) {
+        global.CG_SANIDAD.bindAnimalSanidadEvents(panel, animal);
+      }
     }
   }
 
@@ -3478,26 +3502,59 @@
         if (state.fichaTab === nextTab) {
           return;
         }
-        state.fichaTab = nextTab;
-        state.fichaInlinePanel = null;
+        const prevTab = state.fichaTab;
+        const applyFichaTabSwitch = () => {
+          if (prevTab === 'peso' && global.CG_PESAJES && typeof global.CG_PESAJES.resetFichaState === 'function') {
+            global.CG_PESAJES.resetFichaState();
+          }
+          if (prevTab === 'sanidad' && global.CG_SANIDAD && typeof global.CG_SANIDAD.resetFichaState === 'function') {
+            global.CG_SANIDAD.resetFichaState();
+          }
+          state.fichaTab = nextTab;
+          state.fichaInlinePanel = null;
 
-        outlet.querySelectorAll('.ficha-tab[data-ficha-tab]').forEach((btn) => {
-          const isMatch = btn.getAttribute('data-ficha-tab') === nextTab;
-          btn.classList.toggle('is-active', isMatch);
-          btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
-        });
+          outlet.querySelectorAll('.ficha-tab[data-ficha-tab]').forEach((btn) => {
+            const isMatch = btn.getAttribute('data-ficha-tab') === nextTab;
+            btn.classList.toggle('is-active', isMatch);
+            btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+          });
 
-        const panel = outlet.querySelector('#ficha-tab-panel');
-        const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
-        if (panel && animal) {
-          const loadedPhotos = state.fichaPhotosAnimalId === animal.id ? state.fichaPhotos : [];
-          panel.innerHTML = renderFichaTabPanelHTML(animal, loadedPhotos);
-          bindFichaInlineForms(outlet);
+          const panel = outlet.querySelector('#ficha-tab-panel');
+          const animal = state.selectedAnimalId ? state.animalsById.get(state.selectedAnimalId) : null;
+          if (panel && animal) {
+            const loadedPhotos = state.fichaPhotosAnimalId === animal.id ? state.fichaPhotos : [];
+            panel.innerHTML = renderFichaTabPanelHTML(animal, loadedPhotos);
+            bindFichaInlineForms(outlet);
+          }
+
+          if (typeof tabBtn.scrollIntoView === 'function') {
+            tabBtn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+          }
+        };
+
+        const hasPesoDirty = prevTab === 'peso' &&
+          global.CG_PESAJES &&
+          typeof global.CG_PESAJES.hasFichaUnsavedChanges === 'function' &&
+          global.CG_PESAJES.hasFichaUnsavedChanges();
+        const hasSanidadDirty = prevTab === 'sanidad' &&
+          global.CG_SANIDAD &&
+          typeof global.CG_SANIDAD.hasFichaUnsavedChanges === 'function' &&
+          global.CG_SANIDAD.hasFichaUnsavedChanges();
+
+        if (hasPesoDirty || hasSanidadDirty) {
+          host.openConfirmModal({
+            pushHistory: true,
+            unwindBeforeLeave: true,
+            title: 'Cambios sin guardar',
+            message: 'Tiene cambios sin guardar en esta pestaña. ¿Desea salir y descartarlos?',
+            stayLabel: 'Seguir editando',
+            leaveLabel: 'Descartar y cambiar',
+            onLeave: applyFichaTabSwitch
+          });
+          return;
         }
 
-        if (typeof tabBtn.scrollIntoView === 'function') {
-          tabBtn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-        }
+        applyFichaTabSwitch();
         return;
       }
 
@@ -3996,6 +4053,12 @@
     if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.closeCalfModal === 'function') {
       global.CG_REPRODUCCION.closeCalfModal({ silent: true, fromPopState: true });
     }
+    if (global.CG_PESAJES && typeof global.CG_PESAJES.resetFichaState === 'function') {
+      global.CG_PESAJES.resetFichaState();
+    }
+    if (global.CG_SANIDAD && typeof global.CG_SANIDAD.resetFichaState === 'function') {
+      global.CG_SANIDAD.resetFichaState();
+    }
     state.activeView = null;
     releaseFichaPhotos();
     FOTOS.revokeAll();
@@ -4009,12 +4072,34 @@
     ) {
       return true;
     }
+    if (state.activeView === 'hato-ficha') {
+      if (
+        global.CG_PESAJES &&
+        typeof global.CG_PESAJES.hasFichaUnsavedChanges === 'function' &&
+        global.CG_PESAJES.hasFichaUnsavedChanges()
+      ) {
+        return true;
+      }
+      if (
+        global.CG_SANIDAD &&
+        typeof global.CG_SANIDAD.hasFichaUnsavedChanges === 'function' &&
+        global.CG_SANIDAD.hasFichaUnsavedChanges()
+      ) {
+        return true;
+      }
+    }
     return Boolean(state.activeView === 'hato-nuevo' && isFormDirty());
   }
 
   function discardAllUnsavedChanges() {
     if (global.CG_REPRODUCCION && typeof global.CG_REPRODUCCION.discardCalfModalChanges === 'function') {
       global.CG_REPRODUCCION.discardCalfModalChanges();
+    }
+    if (global.CG_PESAJES && typeof global.CG_PESAJES.discardFichaUnsavedChanges === 'function') {
+      global.CG_PESAJES.discardFichaUnsavedChanges();
+    }
+    if (global.CG_SANIDAD && typeof global.CG_SANIDAD.discardFichaUnsavedChanges === 'function') {
+      global.CG_SANIDAD.discardFichaUnsavedChanges();
     }
     discardFormChanges();
   }
