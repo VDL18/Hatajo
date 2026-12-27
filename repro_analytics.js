@@ -1157,7 +1157,19 @@
       if (!rec || rec.tipo !== TIPOS.PROTOCOLO_IATF) return;
       const stats = iasByProtocolInPeriod.get(rec.id);
       if (!stats || stats.inseminadas <= 0) return;
-      const excluidas = Array.isArray(rec.excluidas) ? rec.excluidas.length : 0;
+      const excludedIds = getProtocolExcludedSet(rec);
+      let excluidas = 0;
+      if (loteFilter === 'Todos') {
+        excluidas = excludedIds.size;
+      } else {
+        excludedIds.forEach((aid) => {
+          const animal = animalsById.get(aid);
+          if (!animal) return;
+          if (matchesLoteFilter(animal.lote, loteFilter)) {
+            excluidas += 1;
+          }
+        });
+      }
       porProtocoloIATF.push({
         id: rec.id,
         nombre: String(rec.nombre || 'Protocolo IATF').trim(),

@@ -6218,10 +6218,113 @@ select.form-input option,
   }
 
   :root,
-  [data-theme],
-  [data-theme="oscuro"],
   html,
-  body {
+  body,
+  [data-theme],
+  [data-theme="oscuro"] {
+    color-scheme: light;
+
+    /* Superficies claras de impresión */
+    --bg-canvas: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-surface-elevated: #ffffff;
+    --bg-subtle: #f5f7f6;
+    --bg-subtle-hover: #f5f7f6;
+    --bg-sunken: #f5f7f6;
+    --bg-input: #ffffff;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-elevated: #ffffff;
+    --card-warm-bg: #f5f7f6;
+    --card-warm-border: #cccccc;
+    --card-inactive-bg: #f5f7f6;
+    --card-inactive-border: #cccccc;
+
+    /* Textos oscuros legibles sobre blanco */
+    --text-primary: #111111;
+    --text-secondary: #444444;
+    --text-muted: #444444;
+    --text-placeholder: #555555;
+    --text-inverse: #ffffff;
+
+    /* Bordes claros de impresión */
+    --border-subtle: #cccccc;
+    --border-strong: #cccccc;
+    --border-ink: #444444;
+
+    /* Acentos y estados semánticos seguros en papel */
+    --accent-primary: #175434;
+    --accent-hover: #114027;
+    --accent-border: #cccccc;
+    --accent-on-primary: #ffffff;
+    --accent-text: #111111;
+    --accent-soft: #f5f7f6;
+    --accent-soft-border: #cccccc;
+    --accent-soft-text: #111111;
+    --primary: #175434;
+    --primary-deep: #111111;
+    --banner-grad-end: #175434;
+
+    --earth-primary: #5e350d;
+    --earth-hover: #4a2909;
+    --earth-border: #cccccc;
+    --earth-on-primary: #ffffff;
+    --earth-text: #444444;
+    --earth-soft: #f5f7f6;
+    --earth-soft-border: #cccccc;
+    --earth-soft-text: #111111;
+
+    --ok-primary: #166534;
+    --ok-soft: #f5f7f6;
+    --ok-border: #cccccc;
+    --ok-text: #111111;
+
+    --warn-border: #cccccc;
+
+    --danger-primary: #912018;
+    --danger-hover: #912018;
+    --danger-border: #cccccc;
+    --danger-on-primary: #ffffff;
+    --danger-soft: #f5f7f6;
+    --danger-soft-border: #cccccc;
+    --danger-text: #111111;
+
+    /* Tiles, gráficas y sombras */
+    --tile-datos-bg: #f5f7f6;
+    --tile-datos-fg: #111111;
+    --tile-repro-bg: #f5f7f6;
+    --tile-repro-fg: #111111;
+    --tile-pesajes-bg: #f5f7f6;
+    --tile-pesajes-fg: #111111;
+    --tile-sanidad-bg: #f5f7f6;
+    --tile-sanidad-fg: #111111;
+    --chart-vaca: #175434;
+    --chart-novilla: #2e8b57;
+    --chart-ternera: #4ba373;
+    --chart-ternero: #c98a2e;
+    --chart-novillo: #8a511a;
+    --chart-toro: #2b6282;
+    --chart-otras: #6e7f76;
+    --chart-track: #e6ece8;
+    --shadow-card: none;
+    --shadow-card-hover: none;
+
+    /* Aliases de compatibilidad */
+    --green-700: #175434;
+    --green-800: #114027;
+    --green-900: #111111;
+    --green-100: #f5f7f6;
+    --green-200: #cccccc;
+    --earth-700: #5e350d;
+    --earth-800: #111111;
+    --earth-100: #f5f7f6;
+    --earth-200: #cccccc;
+    --ok-700: #111111;
+    --ok-100: #f5f7f6;
+    --danger-700: #912018;
+    --danger-800: #111111;
+    --danger-100: #f5f7f6;
+
     background: #ffffff !important;
     background-color: #ffffff !important;
     color: #111111 !important;
@@ -6330,6 +6433,25 @@ select.form-input option,
   .informes-note--warn,
   .informes-row-link,
   .informes-subcell {
+    color: #111111 !important;
+  }
+
+  .empty-state__title,
+  .view-header__title,
+  .spec-list__val {
+    color: #111111 !important;
+  }
+
+  .empty-state__desc,
+  .view-header__desc,
+  .spec-list__key {
+    color: #444444 !important;
+  }
+
+  .spec-list__item {
+    background: #f5f7f6 !important;
+    background-color: #f5f7f6 !important;
+    border: 1px solid #cccccc !important;
     color: #111111 !important;
   }
 

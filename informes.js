@@ -74,6 +74,7 @@
   const SIN_CATEGORIA_LABEL = 'Sin categoría';
   const SIN_FECHA_BAJA_LABEL = 'Sin fecha de baja';
   const CSV_DOWNLOAD_REVOKE_DELAY_MS = 5000;
+  const PRINT_COOLDOWN_MS = 400;
 
   /* ========================================================================
      Estado Interno y Puente con app.js
@@ -114,11 +115,13 @@
     bajasTipo: 'Todos',
     incompletosChip: 'todos',
 
-    // Protección contra doble toque en exportación/compartir
-    isExporting: false
+    // Protección contra doble toque en exportación/compartir/impresión
+    isExporting: false,
+    isPrinting: false
   };
 
   let loadSeq = 0;
+  let printCooldownTimer = null;
   let boundOutlet = null;
   let boundClickHandler = null;
   let boundChangeHandler = null;
@@ -693,7 +696,8 @@
         missingKeys.push('sin_padre');
       }
 
-      if (!a.id || !photoSet.has(a.id)) {
+      const trimmedAnimalId = String(a.id || '').trim();
+      if (!trimmedAnimalId || !photoSet.has(trimmedAnimalId)) {
         missingKeys.push('sin_foto');
       }
 
@@ -745,7 +749,7 @@
     }
     let str = String(value);
     // Protección contra CSV Injection solo en valores de texto
-    if (/^[=+\-@\t\r]/.test(str)) {
+    if (/^\s*[=+\-@]|^[\t\r]/.test(str)) {
       str = "'" + str;
     }
     if (/[",\r\n]/.test(str)) {
@@ -934,15 +938,22 @@
     return { fileName, title: tab.title, csvContent: buildCsvString(rows) };
   }
 
-  function setExportButtonsDisabled(disabled) {
+  function setExportButtonsDisabled(forceDisabled) {
     if (!boundOutlet) return;
-    boundOutlet.querySelectorAll('[data-informes-action="download-csv"], [data-informes-action="share-csv"]').forEach((btn) => {
-      btn.disabled = Boolean(disabled);
-    });
+    const effectiveDisabled = Boolean(
+      forceDisabled || state.isExporting || state.isPrinting || state.loading || state.loadError
+    );
+    boundOutlet
+      .querySelectorAll(
+        '[data-informes-action="download-csv"], [data-informes-action="share-csv"], [data-informes-action="print"]'
+      )
+      .forEach((btn) => {
+        btn.disabled = effectiveDisabled;
+      });
   }
 
   async function handleDownloadCsv() {
-    if (state.isExporting || state.loading) return;
+    if (state.isExporting || state.isPrinting || state.loading || Boolean(state.loadError)) return;
     state.isExporting = true;
     setExportButtonsDisabled(true);
 
@@ -977,7 +988,7 @@
   }
 
   async function handleShareCsv() {
-    if (state.isExporting || state.loading) return;
+    if (state.isExporting || state.isPrinting || state.loading || Boolean(state.loadError)) return;
 
     if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
       host.showToast('Este navegador no permite compartir archivos directamente. Use "Descargar CSV".');
@@ -1051,10 +1062,38 @@
   }
 
   function handlePrint() {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
-    } else {
+    if (state.loading || state.isExporting || state.isPrinting || Boolean(state.loadError)) {
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.print !== 'function') {
       host.showToast('La impresión no está disponible en este navegador.');
+      return;
+    }
+
+    state.isPrinting = true;
+    setExportButtonsDisabled(true);
+    let printStarted = false;
+    try {
+      window.print();
+      printStarted = true;
+    } catch (err) {
+      host.reportError(err, 'No se pudo iniciar la impresión');
+      host.showToast('No se pudo abrir la ventana de impresión.');
+    } finally {
+      if (printCooldownTimer) {
+        clearTimeout(printCooldownTimer);
+        printCooldownTimer = null;
+      }
+      if (printStarted) {
+        printCooldownTimer = setTimeout(() => {
+          printCooldownTimer = null;
+          state.isPrinting = false;
+          setExportButtonsDisabled(false);
+        }, PRINT_COOLDOWN_MS);
+      } else {
+        state.isPrinting = false;
+        setExportButtonsDisabled(false);
+      }
     }
   }
 
@@ -1171,7 +1210,7 @@
   }
 
   function renderToolbarHTML() {
-    const disabledAttr = (state.isExporting || state.loading || Boolean(state.loadError)) ? ' disabled' : '';
+    const disabledAttr = (state.isExporting || state.isPrinting || state.loading || Boolean(state.loadError)) ? ' disabled' : '';
     return `
       <div class="informes-toolbar no-print" role="group" aria-label="Exportar o imprimir informe">
         <button type="button" class="btn btn--primary btn--sm" data-informes-action="download-csv"${disabledAttr}>
@@ -1916,10 +1955,15 @@
 
   function teardown() {
     detachOutletListeners();
+    if (printCooldownTimer) {
+      clearTimeout(printCooldownTimer);
+      printCooldownTimer = null;
+    }
     boundOutlet = null;
     state.isMounted = false;
     state.loading = false;
     state.isExporting = false;
+    state.isPrinting = false;
     loadSeq += 1;
   }
 

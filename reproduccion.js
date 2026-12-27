@@ -2215,11 +2215,21 @@
      Agenda (función pura sobre estado actual + alertas de termo)
      ======================================================================== */
 
+  function getEffectiveReproConfig() {
+    if (TERMO && typeof TERMO.getReproConfig === 'function') {
+      const freshCfg = TERMO.getReproConfig();
+      if (freshCfg && typeof freshCfg === 'object') {
+        return DB.normalizeReproConfig(Object.assign({}, state.reproConfig, freshCfg));
+      }
+    }
+    return DB.normalizeReproConfig(state.reproConfig);
+  }
+
   function buildAgendaData() {
     return ANALYTICS.buildUnifiedReproAgenda({
       animals: state.animals,
       reproRecords: state.records,
-      reproConfig: state.reproConfig,
+      reproConfig: getEffectiveReproConfig(),
       termoLotes: getTermoLotes(),
       termoMovimientos: getTermoMovimientos(),
       termoNitrogeno: getTermoNitrogeno(),
@@ -3374,10 +3384,18 @@
       todayISO: getTodayLocalISO(),
       deriveFemaleReproState
     });
-    const lotes = ['Todos'].concat(state.lotesList);
-    if (state.kpiLote && state.kpiLote !== 'Todos' && !lotes.includes(state.kpiLote)) {
-      lotes.push(state.kpiLote);
-    }
+    const realLotes = [];
+    const seenLotes = new Set();
+    const addRealLote = (raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean || clean === 'Todos' || clean === SIN_LOTE_TOKEN) return;
+      const norm = normalizeSearchText(clean);
+      if (seenLotes.has(norm)) return;
+      seenLotes.add(norm);
+      realLotes.push(clean);
+    };
+    (Array.isArray(state.lotesList) ? state.lotesList : []).forEach(addRealLote);
+    addRealLote(state.kpiLote);
     const periodChips = [
       { id: '90d', label: 'Últimos 90 días' },
       { id: '365d', label: 'Último año' },
@@ -3447,7 +3465,9 @@
           <div class="form-field" style="margin-top:8px;">
             <label class="form-label" for="repro-kpi-lote">Filtrar por lote</label>
             <select id="repro-kpi-lote" class="form-input form-input--compact form-select">
-              ${lotes.map((l) => `<option value="${esc(l)}"${state.kpiLote === l ? ' selected' : ''}>${esc(l === 'Todos' ? 'Todos los lotes' : l)}</option>`).join('')}
+              <option value="Todos"${state.kpiLote === 'Todos' ? ' selected' : ''}>Todos los lotes</option>
+              ${realLotes.map((l) => `<option value="${esc(l)}"${state.kpiLote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+              <option value="${SIN_LOTE_TOKEN}"${state.kpiLote === SIN_LOTE_TOKEN ? ' selected' : ''}>Sin lote asignado</option>
             </select>
           </div>
 
@@ -3518,11 +3538,13 @@
                     </tr>
                   </thead>
                   <tbody>
-                    ${kpis.porProtocoloIATF.map((p) => `
+                    ${kpis.porProtocoloIATF.map((p) => {
+                      const protoLoteLabel = p.lote === SIN_LOTE_TOKEN ? 'Sin lote asignado' : (p.lote && p.lote !== 'Todos' ? p.lote : 'Varios lotes');
+                      return `
                       <tr>
                         <td>
                           <strong>${esc(p.nombre)}</strong>
-                          <span class="repro-kpi-subcell">${esc(p.lote && p.lote !== 'Todos' ? p.lote : 'Varios lotes')} · ${esc(formatDateShort(p.fecha))}</span>
+                          <span class="repro-kpi-subcell">${esc(protoLoteLabel)} · ${esc(formatDateShort(p.fecha))}</span>
                         </td>
                         <td class="num">${p.inseminadas}</td>
                         <td class="num">${p.evaluadas}</td>
@@ -3531,7 +3553,8 @@
                         <td class="num">${p.pendientes}</td>
                         <td class="num">${p.excluidas}</td>
                       </tr>
-                    `).join('')}
+                    `;
+                    }).join('')}
                   </tbody>
                 </table>
               </div>
@@ -3578,6 +3601,7 @@
   }
 
   function renderAgendaTabHTML() {
+    const reproConfig = getEffectiveReproConfig();
     const agenda = buildAgendaData();
     const emptyAll = agenda.totalPending === 0;
 
@@ -3712,8 +3736,8 @@
               if (isDud) {
                 badges.push('Dudosa');
               } else {
-                if (item.listaEco) badges.push(`Eco ${state.reproConfig.dias_diagnostico_eco}d`);
-                if (item.listaPalp) badges.push(`Palp ${state.reproConfig.dias_diagnostico_palp}d`);
+                if (item.listaEco) badges.push(`Eco ${reproConfig.dias_diagnostico_eco}d`);
+                if (item.listaPalp) badges.push(`Palp ${reproConfig.dias_diagnostico_palp}d`);
               }
               const srcTxt = isDud ? 'Re-chequeo desde' : (item.ref.source === 'repaso' ? 'Repaso del' : 'IA del');
               return `
@@ -6605,7 +6629,7 @@
         return;
       }
       if (e.target.id === 'repro-kpi-lote') {
-        state.kpiLote = e.target.value || 'Todos';
+        state.kpiLote = String(e.target.value || '').trim() || 'Todos';
         rerenderActiveTab();
         return;
       }

@@ -72,8 +72,47 @@
      Utilidades
      ======================================================================== */
 
+  const SIN_LOTE_TOKEN = ANALYTICS.SIN_LOTE_TOKEN || '__SIN_LOTE__';
+
   function esc(val) {
     return bridge.host.escapeHTML(val);
+  }
+
+  function sanitizePajillasUsadas(raw) {
+    if (typeof raw === 'boolean' || raw === null || typeof raw === 'undefined') {
+      return 1;
+    }
+    if (typeof raw === 'string' && raw.trim() === '') {
+      return 1;
+    }
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 2) {
+      return parsed;
+    }
+    return 1;
+  }
+
+  function formatProtocolLoteLabel(rawLote) {
+    const clean = String(rawLote || '').trim();
+    if (!clean || clean === 'Todos') return 'Varios lotes';
+    if (clean === SIN_LOTE_TOKEN) return 'Sin lote asignado';
+    return clean;
+  }
+
+  function buildCleanLotesOptions(rawList, selectedLote) {
+    const out = [];
+    const seen = new Set();
+    const pushClean = (val) => {
+      const clean = String(val || '').trim();
+      if (!clean || clean === 'Todos' || clean === SIN_LOTE_TOKEN) return;
+      const norm = ANALYTICS.normalizeSearchText(clean);
+      if (seen.has(norm)) return;
+      seen.add(norm);
+      out.push(clean);
+    };
+    (Array.isArray(rawList) ? rawList : []).forEach(pushClean);
+    pushClean(selectedLote);
+    return out;
   }
 
   function getTermoLotes() {
@@ -119,7 +158,6 @@
     const animalsById = bridge.getAnimalsById();
     const reproConfig = bridge.getReproConfig();
     const today = ANALYTICS.getTodayLocalISO();
-    const derived = bridge.deriveFemaleReproState(female.id, records, reproConfig, today);
     const evalRes = bridge.evaluateReproLocks({
       kind: 'ia',
       female,
@@ -132,12 +170,11 @@
       reproConfig,
       todayISO: today
     });
-    const isPrenada = Boolean(derived && derived.estado === 'prenada');
     const locks = Array.isArray(evalRes && evalRes.locks)
       ? evalRes.locks.filter((l) => l && l.id !== 'stock_insuficiente' && l.id !== 'parentesco_incompleto')
       : [];
+    const isPrenada = locks.some((l) => l.id === 'prenada');
     return {
-      derived,
       isPrenada,
       locks,
       hasRed: locks.some((l) => l.level === 'red'),
@@ -397,7 +434,7 @@
               <span class="repro-pill ${statusPill.cls}">${esc(statusPill.text)}</span>
             </div>
             <p class="iatf-card__meta">
-              ${esc(proto.lote && proto.lote !== 'Todos' ? proto.lote : 'Varios lotes')}
+              ${esc(formatProtocolLoteLabel(proto.lote))}
               · D0: ${esc(ANALYTICS.formatDateShort(proto.fecha))}
               · ${analysis.totalEligible} elegibles${analysis.totalExcluded > 0 ? ` · ${analysis.totalExcluded} excl.` : ''}
             </p>
@@ -567,8 +604,7 @@
   function renderCreatePanelHTML() {
     if (!state.formDraft) createDraft();
     const d = state.formDraft;
-    const lotesList = ['Todos'].concat(bridge.getLotesList());
-    if (d.lote && !lotesList.includes(d.lote)) lotesList.push(d.lote);
+    const realLotes = buildCleanLotesOptions(bridge.getLotesList(), d.lote);
     const { lotes, movs } = getLoteStockInfo(d.lote_pajilla_default_id);
     const selectedCount = Array.isArray(d.hembras_ids) ? d.hembras_ids.length : 0;
 
@@ -613,7 +649,9 @@
           <div class="form-field">
             <label class="form-label" for="iatf-lote">Lote</label>
             <select id="iatf-lote" class="form-input form-select">
-              ${lotesList.map((l) => `<option value="${esc(l)}"${d.lote === l ? ' selected' : ''}>${esc(l === 'Todos' ? 'Todos los lotes' : l)}</option>`).join('')}
+              <option value="Todos"${d.lote === 'Todos' ? ' selected' : ''}>Todos los lotes</option>
+              ${realLotes.map((l) => `<option value="${esc(l)}"${d.lote === l ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+              <option value="${esc(SIN_LOTE_TOKEN)}"${d.lote === SIN_LOTE_TOKEN ? ' selected' : ''}>Sin lote asignado</option>
             </select>
           </div>
           <div class="form-field">
@@ -872,6 +910,7 @@
 
       if (iaRec) {
         const bullTxt = [iaRec.toro_nombre || 'Toro', iaRec.toro_codigo ? `(${iaRec.toro_codigo})` : ''].filter(Boolean).join(' ');
+        const pajillasCount = sanitizePajillasUsadas(iaRec.pajillas_usadas);
         return `
           <div class="iatf-exec-row is-inseminated">
             <div class="iatf-d10-done">
@@ -879,7 +918,7 @@
                 <strong>${esc(f ? ANALYTICS.formatAnimalLabel(f) : 'Hembra')}</strong>
                 <span class="repro-pill repro-pill--ok" style="margin-left:6px;">Inseminada</span>
                 <p class="iatf-card__meta" style="margin-top:3px;">
-                  ${esc(bullTxt)} · ${iaRec.pajillas_usadas || 1} paj. · ${esc(ANALYTICS.formatDateDisplay(iaRec.fecha))}
+                  ${esc(bullTxt)} · ${esc(String(pajillasCount))} paj. · ${esc(ANALYTICS.formatDateDisplay(iaRec.fecha))}
                   ${iaRec.inseminador ? ` · ${esc(iaRec.inseminador)}` : ''}
                 </p>
               </div>
@@ -905,7 +944,7 @@
             kind: 'ia',
             female: f,
             semenLote: customLoteInfo.lote,
-            pajillasUsadas: Number(cd.pajillas_usadas) === 2 ? 2 : 1,
+            pajillasUsadas: sanitizePajillasUsadas(cd.pajillas_usadas),
             currentStock: customLoteInfo.stock,
             eventFecha: ex.d10Fecha || today,
             animalsById,
@@ -914,6 +953,9 @@
             todayISO: today
           })
         : null;
+      const customVisibleLocks = (customEval && Array.isArray(customEval.locks))
+        ? customEval.locks.filter((l) => l && l.id !== 'parentesco_incompleto')
+        : [];
 
       return `
         <div class="iatf-exec-row">
@@ -981,9 +1023,9 @@
                 <label class="form-label" for="iatf-custom-notas-${esc(aid)}">Nota puntual (opcional)</label>
                 <input type="text" id="iatf-custom-notas-${esc(aid)}" class="form-input form-input--compact" maxlength="200" placeholder="Observaciones de esta vaca…" value="${esc(cd.notas)}" data-iatf-custom-field="notas">
               </div>
-              ${customEval && customEval.locks && customEval.locks.length > 0 ? `
+              ${customVisibleLocks.length > 0 ? `
                 <div class="repro-locks-wrap" style="margin-top:8px;">
-                  ${customEval.locks.filter((l) => l.id !== 'parentesco_incompleto').map((lk) => {
+                  ${customVisibleLocks.map((lk) => {
                     const cls = lk.level === 'block'
                       ? 'repro-lock--block'
                       : lk.level === 'red'
@@ -1058,7 +1100,7 @@
               <span class="repro-pill ${statusBadgeCls}">${esc(statusBadgeLabel)}</span>
             </div>
             <p class="form-hint" style="margin:3px 0 0;">
-              ${esc(proto.lote && proto.lote !== 'Todos' ? proto.lote : 'Varios lotes')}
+              ${esc(formatProtocolLoteLabel(proto.lote))}
               · D0: ${esc(ANALYTICS.formatDateDisplay(proto.fecha))}
               · ${analysis.totalEligible} elegibles · ${analysis.totalExcluded} excluidas
             </p>
@@ -1487,7 +1529,7 @@
       bridge.rerender();
       return;
     }
-    const pajillasUsadas = Number(options.pajillasUsadas) === 2 ? 2 : 1;
+    const pajillasUsadas = sanitizePajillasUsadas(options.pajillasUsadas);
 
     let ccVal = null;
     const rawCC = String(options.condicionCorporal || '').trim();
@@ -1957,7 +1999,7 @@
       const cd = state.execState.customIaDraft;
       executeIatfInsemination(aid, {
         lotePajillaId: cd.lote_pajilla_id,
-        pajillasUsadas: Number(cd.pajillas_usadas) === 2 ? 2 : 1,
+        pajillasUsadas: sanitizePajillasUsadas(cd.pajillas_usadas),
         condicionCorporal: cd.condicion_corporal,
         notas: cd.notas
       });
@@ -2059,7 +2101,7 @@
         return true;
       }
       if (e.target.id === 'iatf-lote') {
-        state.formDraft.lote = e.target.value || 'Todos';
+        state.formDraft.lote = String(e.target.value || '').trim() || 'Todos';
         state.formDraft.hembras_ids = computeDefaultSelectedIds(
           state.formDraft.lote,
           state.formDraft.lote_pajilla_default_id,
@@ -2192,6 +2234,7 @@
     handleClick,
     handleInput,
     handleChange,
-    handleSubmit
+    handleSubmit,
+    sanitizePajillasUsadas
   });
 })(typeof window !== 'undefined' ? window : globalThis);
