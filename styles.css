@@ -6867,6 +6867,366 @@ select.form-input option,
   margin-top: 8px;
 }
 
+/* Potreros — Resumen, tarjetas de estado derivado, paneles e historial */
+.potreros-tabs-wrap {
+  margin-bottom: 12px;
+}
+
+.potreros-summary-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.potreros-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 460px) {
+  .potreros-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.potreros-summary-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sunken);
+  color: var(--text-primary);
+  text-align: center;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.potreros-summary-tile__num {
+  font-size: 1.28rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.potreros-summary-tile__label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.potreros-summary-tile--ocupado {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+  color: var(--accent-soft-text);
+}
+
+.potreros-summary-tile--descanso {
+  background-color: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.potreros-summary-tile--disponible {
+  background-color: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.potreros-summary-tile--mant {
+  background-color: var(--earth-soft);
+  border-color: var(--earth-soft-border);
+  color: var(--earth-soft-text);
+}
+
+.potreros-summary-tile.is-selected {
+  box-shadow: 0 0 0 2px var(--accent-primary);
+}
+
+.potreros-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.potreros-actions-bar .btn {
+  flex: 1 1 140px;
+}
+
+.potreros-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.potreros-search-row .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.potreros-panel-card {
+  margin-bottom: 12px;
+  padding: 14px;
+  border-color: var(--accent-soft-border);
+}
+
+.potreros-panel-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.potreros-panel-card__head .field-card__title {
+  margin: 0;
+}
+
+.potreros-form {
+  display: grid;
+  gap: 10px;
+}
+
+.potreros-info-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+}
+
+.potreros-info-box__text {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--text-primary);
+}
+
+.potreros-info-box__sub {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.potreros-warn-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--earth-soft);
+  border: 1px solid var(--warn-border);
+  border-left: 4px solid var(--earth-primary);
+  color: var(--earth-soft-text);
+}
+
+.potreros-warn-box__line {
+  margin: 0 0 3px;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.potreros-warn-box__hint {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.potreros-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-sunken);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.potreros-checkbox-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--accent-primary);
+}
+
+.potreros-list {
+  display: grid;
+  gap: 10px;
+}
+
+.potreros-filters-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.potreros-card {
+  padding: 12px 14px;
+  border-left: 4px solid var(--border-strong);
+}
+
+.potreros-card--ocupado {
+  border-left-color: var(--accent-primary);
+}
+
+.potreros-card--descanso {
+  border-left-color: var(--ok-primary);
+}
+
+.potreros-card--mantenimiento {
+  border-left-color: var(--earth-primary);
+}
+
+.potreros-card--disponible {
+  border-left-color: var(--border-strong);
+}
+
+.potreros-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.potreros-card__heading {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.potreros-card__name {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.potreros-card__meta {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.potreros-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.potreros-card__state-line {
+  margin: 8px 0 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.potreros-card__notes {
+  margin: 8px 0 0;
+  font-size: 0.83rem;
+  color: var(--text-secondary);
+}
+
+.potreros-stays-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.potreros-stay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-soft-border);
+  background-color: var(--accent-soft);
+}
+
+.potreros-stay-row__body {
+  min-width: 0;
+  flex: 1 1 170px;
+}
+
+.potreros-stay-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  font-size: 0.94rem;
+  color: var(--accent-soft-text);
+}
+
+.potreros-stay-row__count {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.potreros-stay-row__meta {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.potreros-stay-row__notes {
+  margin: 3px 0 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+}
+
+.potreros-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.potreros-history-item {
+  padding: 12px 14px;
+}
+
+.potreros-history-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 10px;
+}
+
+.potreros-history-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+}
+
+.potreros-history-item__meta {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.potreros-history-item__notes {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.potreros-deleted-tag {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 /* ==========================================================================
    Vista Imprimible / PDF Offline (@media print)
    ========================================================================== */
@@ -7008,6 +7368,11 @@ select.form-input option,
   #cg-confirm-modal,
   .ficha-tabs-wrap,
   .sanidad-tabs-wrap,
+  .potreros-tabs-wrap,
+  .potreros-actions-bar,
+  .potreros-filters-card,
+  .potreros-panel-card,
+  .potreros-search-row,
   .pesajes-save-bar,
   .pesajes-controls-card,
   .sanidad-filters-card,
@@ -7025,6 +7390,10 @@ select.form-input option,
   .sanidad-retiro-card,
   .sanidad-event-card,
   .sanidad-history-item,
+  .potreros-card,
+  .potreros-summary-tile,
+  .potreros-stay-row,
+  .potreros-history-item,
   .pesajes-history-item {
     background: #ffffff !important;
     color: #111111 !important;

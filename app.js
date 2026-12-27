@@ -208,10 +208,9 @@
     'manejo-potreros': {
       module: 'manejo',
       title: 'Rotación de potreros',
-      shortTitle: 'Rotación potreros',
-      phase: 4,
-      stores: ['potreros', 'animales'],
-      summary: 'Días de ocupación, descanso de pasturas y movimiento de lotes entre potreros.'
+      shortTitle: 'Potreros',
+      functional: true,
+      stores: ['potreros', 'animales', 'config']
     },
 
     // 5. Reportes y Datos
@@ -3154,6 +3153,10 @@
 
     if (window.CG_SANIDAD) {
       registerModule(window.CG_SANIDAD);
+    }
+
+    if (window.CG_POTREROS) {
+      registerModule(window.CG_POTREROS);
     }
 
     if (window.CG_INFORMES) {
