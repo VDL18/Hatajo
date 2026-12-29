@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_VERSION = 'control-ganadero-static-v2.16.0';
+const CACHE_VERSION = 'control-ganadero-static-v2.17.0';
 
 const STATIC_ASSETS = [
   './',

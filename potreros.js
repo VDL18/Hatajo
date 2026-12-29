@@ -883,6 +883,7 @@
       state.fallbackAnimals = Array.isArray(results[2]) ? results[2] : [];
     }
     state.loaded = true;
+    syncValidHistorialFilters();
   }
 
   async function ensureLoaded() {
@@ -916,11 +917,15 @@
       out.push(clean);
     };
 
-    if (global.CG_HATO && typeof global.CG_HATO.getEffectiveLotes === 'function') {
+    const hasEffectiveLotes = Boolean(
+      global.CG_HATO && typeof global.CG_HATO.getEffectiveLotes === 'function'
+    );
+    if (hasEffectiveLotes) {
       const hatoLotes = global.CG_HATO.getEffectiveLotes();
       if (Array.isArray(hatoLotes)) hatoLotes.forEach(push);
+    } else {
+      state.configLotes.forEach(push);
     }
-    state.configLotes.forEach(push);
 
     const animals = getAllAnimals();
     for (let i = 0; i < animals.length; i += 1) {
@@ -1062,7 +1067,7 @@
   function openExitPanel(estanciaId) {
     const stay = state.estancias.find((e) => e && e.id === estanciaId && e.deleted !== true && isStayOpen(e));
     if (!stay) return;
-    state.activeTab = 'potreros';
+    state.activeTab = POTREROS_TABS.some((t) => t.id === state.activeTab) ? state.activeTab : 'potreros';
     state.activePanel = 'exit';
     state.editingPotreroId = null;
     state.exitingEstanciaId = stay.id;
@@ -1409,6 +1414,7 @@
         await reloadFromDB();
       }
       if (state.viewSession === reqSession) {
+        syncValidHistorialFilters();
         if (state.activePanel === 'potrero' && state.editingPotreroId === target.id) {
           closePanelInternal();
         }
@@ -1461,6 +1467,7 @@
         await reloadFromDB();
       }
       if (state.viewSession === reqSession) {
+        syncValidHistorialFilters();
         if (state.activePanel === 'exit' && state.exitingEstanciaId === target.id) {
           closePanelInternal();
         }
@@ -1745,7 +1752,7 @@
 
         <div class="potreros-info-box">
           <p class="potreros-info-box__text">
-            <strong>${esc(stay.lote)}</strong> en <strong>${esc(potInfo.nombre)}</strong>
+            <strong>${esc(stay.lote)}</strong> en <strong>${esc(potInfo.nombre)}${potInfo.deleted ? ' (eliminado)' : ''}</strong>
           </p>
           <p class="potreros-info-box__sub">
             Entrada: ${esc(formatDateDisplay(stay.fecha_entrada))}
@@ -2030,7 +2037,7 @@
     return 0;
   }
 
-  function renderHistorialTabHTML(todayISO) {
+  function buildHistorialFilterOptions() {
     const estancias = state.estancias.filter((e) => e && e.deleted !== true);
 
     // Opciones de potrero: activos + los referenciados aunque hayan sido eliminados lógicamente
@@ -2065,6 +2072,39 @@
     getAvailableLotes().forEach(pushLoteOpt);
     loteOptionsList.sort(compareNombreES);
 
+    return { estancias, potreroOptionsList, loteOptionsList };
+  }
+
+  function syncValidHistorialFilters(optionsObj) {
+    const opts = optionsObj || buildHistorialFilterOptions();
+    if (state.histFilterPotreroId && state.histFilterPotreroId !== 'Todos') {
+      const hasPot = opts.potreroOptionsList.some((p) => p.id === state.histFilterPotreroId);
+      if (!hasPot) {
+        state.histFilterPotreroId = 'Todos';
+      }
+    } else {
+      state.histFilterPotreroId = 'Todos';
+    }
+
+    if (state.histFilterLote && state.histFilterLote !== 'Todos') {
+      const targetKey = normalizeText(state.histFilterLote);
+      const hasLote = Boolean(targetKey) && opts.loteOptionsList.some((l) => normalizeText(l) === targetKey);
+      if (!hasLote) {
+        state.histFilterLote = 'Todos';
+      }
+    } else {
+      state.histFilterLote = 'Todos';
+    }
+
+    return opts;
+  }
+
+  function renderHistorialTabHTML(todayISO) {
+    const opts = syncValidHistorialFilters();
+    const estancias = opts.estancias;
+    const potreroOptionsList = opts.potreroOptionsList;
+    const loteOptionsList = opts.loteOptionsList;
+
     const filterPotrero = state.histFilterPotreroId || 'Todos';
     const filterLote = state.histFilterLote || 'Todos';
     const filterLoteKey = filterLote !== 'Todos' ? normalizeText(filterLote) : '';
@@ -2094,6 +2134,8 @@
         `<option value="${esc(l)}"${filterLoteKey && normalizeText(l) === filterLoteKey ? ' selected' : ''}>${esc(l)}</option>`
       ))
     ].join('');
+
+    const exitPanelHTML = state.activePanel === 'exit' ? renderExitPanelHTML(todayISO) : '';
 
     const listHTML = visible.length === 0
       ? `
@@ -2127,13 +2169,24 @@
                   <span>Duración: <strong>${esc(formatDiasDuracion(durDays))}</strong></span>
                 </div>
               </div>
-              <button
-                type="button"
-                class="btn btn--danger-outline btn--sm no-print"
-                data-action="delete-estancia"
-                data-estancia-id="${esc(ev.id)}"
-                ${state.isDeleting || state.isSaving ? ' disabled' : ''}
-              >Eliminar</button>
+              <div class="potreros-history-item__actions no-print">
+                ${open ? `
+                  <button
+                    type="button"
+                    class="btn btn--earth btn--sm"
+                    data-action="open-exit"
+                    data-estancia-id="${esc(ev.id)}"
+                    ${state.isDeleting || state.isSaving ? ' disabled' : ''}
+                  >Sacar lote</button>
+                ` : ''}
+                <button
+                  type="button"
+                  class="btn btn--danger-outline btn--sm"
+                  data-action="delete-estancia"
+                  data-estancia-id="${esc(ev.id)}"
+                  ${state.isDeleting || state.isSaving ? ' disabled' : ''}
+                >Eliminar</button>
+              </div>
             </div>
             ${ev.notas ? `<p class="potreros-history-item__notes">${esc(ev.notas)}</p>` : ''}
           </article>
@@ -2141,6 +2194,8 @@
       }).join('');
 
     return `
+      ${exitPanelHTML}
+
       <section class="field-card potreros-filters-card no-print" aria-label="Filtros del historial">
         <div class="form-grid form-grid--two">
           <div class="form-field">
@@ -2651,6 +2706,21 @@
     openNewPotreroPanel,
     openEditPotreroPanel,
     openMovePanel,
-    openExitPanel
+    openExitPanel,
+    getActiveTab: () => state.activeTab,
+    setActiveTab: (tabId) => {
+      state.activeTab = POTREROS_TABS.some((t) => t.id === tabId) ? tabId : 'potreros';
+    },
+    getHistorialFilters: () => ({
+      potreroId: state.histFilterPotreroId,
+      lote: state.histFilterLote
+    }),
+    setHistorialFilters: (opts) => {
+      if (!opts || typeof opts !== 'object') return;
+      if (typeof opts.potreroId === 'string') state.histFilterPotreroId = opts.potreroId;
+      if (typeof opts.lote === 'string') state.histFilterLote = opts.lote;
+    },
+    syncValidHistorialFilters,
+    renderHistorialTabHTML
   });
 })(window);

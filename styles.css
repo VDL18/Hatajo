@@ -4281,6 +4281,153 @@ select.form-input option,
   color: var(--ok-text);
 }
 
+.termo-summary-card,
+.termo-recargas-card,
+.termo-compras-card {
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
+.termo-summary-card {
+  margin-top: 0;
+}
+
+.termo-summary-head,
+.termo-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.termo-period-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.termo-period-pill {
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.termo-period-pill.is-active {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+}
+
+.termo-summary-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (min-width: 560px) {
+  .termo-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.termo-summary-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.termo-summary-tile--accent {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+}
+
+.termo-summary-tile__kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.termo-summary-tile--accent .termo-summary-tile__kicker {
+  color: var(--accent-soft-text);
+}
+
+.termo-summary-tile__value {
+  font-size: 1.24rem;
+  line-height: 1.15;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.termo-summary-tile--accent .termo-summary-tile__value {
+  color: var(--accent-soft-text);
+}
+
+.termo-summary-tile__sub {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.termo-summary-tile__note {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.termo-summary-tile__note--warn {
+  color: var(--earth-text);
+}
+
+.termo-history-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+  align-items: center;
+}
+
+.termo-cost-preview {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.termo-cost-preview--ok {
+  background-color: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+.termo-cost-preview--error {
+  background-color: var(--danger-soft);
+  border-color: var(--danger-soft-border);
+  color: var(--danger-text);
+}
+
 /* ==========================================================================
    Módulo Reproducción e IA — Agenda, Servicios, Palpación y Ciclo e IA
    Solo variables CSS de los 4 temas · Uso cómodo con una mano
@@ -7201,6 +7348,13 @@ select.form-input option,
   gap: 8px 10px;
 }
 
+.potreros-history-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .potreros-history-item__top {
   display: flex;
   flex-wrap: wrap;
@@ -7373,6 +7527,12 @@ select.form-input option,
   .potreros-filters-card,
   .potreros-panel-card,
   .potreros-search-row,
+  .termo-period-bar,
+  .termo-form-panel,
+  .termo-form-card,
+  .termo-nitro-actions,
+  .termo-lote-card__actions,
+  .termo-history-item__actions,
   .pesajes-save-bar,
   .pesajes-controls-card,
   .sanidad-filters-card,
@@ -7394,6 +7554,9 @@ select.form-input option,
   .potreros-summary-tile,
   .potreros-stay-row,
   .potreros-history-item,
+  .termo-summary-tile,
+  .termo-history-item,
+  .termo-lote-card,
   .pesajes-history-item {
     background: #ffffff !important;
     color: #111111 !important;
