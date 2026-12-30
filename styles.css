@@ -7383,6 +7383,177 @@ select.form-input option,
 }
 
 /* ==========================================================================
+   Tarjeta de Respaldo de Fotos (ZIP STORE)
+   ========================================================================== */
+
+.fotos-backup-card {
+  overflow-wrap: anywhere;
+}
+
+.fotos-backup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 520px) {
+  .fotos-backup-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .fotos-backup-btn {
+    flex: 1 1 200px;
+  }
+}
+
+.fotos-backup-btn {
+  min-height: var(--touch-min);
+  width: 100%;
+  justify-content: center;
+}
+
+.fotos-backup-empty,
+.fotos-backup-hint {
+  margin-top: 10px;
+  color: var(--text-secondary);
+}
+
+.fotos-backup-progress {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sunken);
+}
+
+.fotos-backup-progress__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.fotos-backup-progress__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fotos-backup-progress__pct {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.fotos-backup-progress__track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--chart-track);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.fotos-backup-progress__bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background-color: var(--chart-vaca);
+  transition: width 0.16s ease;
+}
+
+.fotos-backup-preview {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sunken);
+}
+
+.fotos-backup-preview__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.fotos-backup-preview__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fotos-backup-preview__meta {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.fotos-backup-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+@media (min-width: 520px) {
+  .fotos-backup-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.fotos-backup-warning {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.fotos-backup-warning__body {
+  margin-top: 4px;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--earth-soft-text);
+}
+
+.fotos-backup-banner-detail {
+  margin-top: 4px;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.fotos-backup-banner-file {
+  margin-top: 2px;
+  font-size: 0.82rem;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.fotos-backup-banner-actions {
+  margin-top: 10px;
+}
+
+.fotos-backup-size-note {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  background-color: var(--earth-soft);
+  color: var(--earth-soft-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fotos-backup-summary-list {
+  margin-top: 10px;
+}
+
+/* ==========================================================================
    Vista Imprimible / PDF Offline (@media print)
    ========================================================================== */
 
@@ -7541,6 +7712,7 @@ select.form-input option,
   .informes-toolbar,
   .informes-filters,
   .informes-kpis-link,
+  .fotos-backup-card,
   .no-print {
     display: none !important;
   }

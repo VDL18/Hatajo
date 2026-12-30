@@ -315,6 +315,7 @@
   let restoreRequestSeq = 0;
   const overlayStack = [];
   let confirmModalState = null;
+  let lastRenderedView = null;
 
   /* ========================================================================
      Registro Genérico de Módulos (Enrutador Liviano)
@@ -1129,6 +1130,47 @@
     `;
   }
 
+  function isFotosBackupHostView(viewId) {
+    return viewId === 'reportes-copias' || viewId === 'reportes-fusionar';
+  }
+
+  function renderFotosBackupCard() {
+    const fotosBackupMod = window.CG_FOTOS_BACKUP;
+    if (!fotosBackupMod || typeof fotosBackupMod.renderCard !== 'function') {
+      return '';
+    }
+    const fotoStat = state.dbStats && state.dbStats.fotos ? state.dbStats.fotos : { active: 0 };
+    return fotosBackupMod.renderCard({
+      photoCount: Number(fotoStat.active) || 0
+    });
+  }
+
+  function getActiveLeaveConfirmOptions() {
+    const mod = resolveModuleForView(state.currentView);
+    if (mod && typeof mod.hasUnsavedChanges === 'function' && mod.hasUnsavedChanges()) {
+      return {
+        message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
+        stayLabel: 'Seguir editando',
+        leaveLabel: 'Salir sin guardar'
+      };
+    }
+    const fotosBackupMod = window.CG_FOTOS_BACKUP;
+    if (
+      isFotosBackupHostView(state.currentView) &&
+      fotosBackupMod &&
+      typeof fotosBackupMod.hasUnsavedChanges === 'function' &&
+      fotosBackupMod.hasUnsavedChanges() &&
+      typeof fotosBackupMod.getLeaveConfirmOptions === 'function'
+    ) {
+      return fotosBackupMod.getLeaveConfirmOptions();
+    }
+    return {
+      message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
+      stayLabel: 'Seguir editando',
+      leaveLabel: 'Salir sin guardar'
+    };
+  }
+
   function renderCopiasView() {
     const storageLabel = getStorageStatusLabel();
     const isProtected = state.storagePersisted === true;
@@ -1142,6 +1184,7 @@
       ${renderFarmConfigCard()}
       ${renderThemeSelectorCard()}
       ${renderExportImportCard('copias')}
+      ${renderFotosBackupCard()}
 
       <article class="field-card">
         <div class="field-card__header">
@@ -1183,6 +1226,8 @@
           </li>
         </ul>
       </article>
+
+      ${renderFotosBackupCard()}
 
       ${renderFarmConfigCard()}
       ${renderThemeSelectorCard()}
@@ -1797,6 +1842,14 @@
       fileInput.addEventListener('change', handleImportFileSelected);
     }
 
+    if (
+      isFotosBackupHostView(state.currentView) &&
+      window.CG_FOTOS_BACKUP &&
+      typeof window.CG_FOTOS_BACKUP.bindEvents === 'function'
+    ) {
+      window.CG_FOTOS_BACKUP.bindEvents(outlet);
+    }
+
     const gotoBtn = document.getElementById('btn-goto-fase1');
     if (gotoBtn) {
       gotoBtn.addEventListener('click', () => {
@@ -1918,7 +1971,20 @@
         reportError(err, `Error cerrando módulo "${activeModule.id}"`);
       }
     }
+    if (
+      isFotosBackupHostView(lastRenderedView) &&
+      lastRenderedView !== state.currentView &&
+      window.CG_FOTOS_BACKUP &&
+      typeof window.CG_FOTOS_BACKUP.teardown === 'function'
+    ) {
+      try {
+        window.CG_FOTOS_BACKUP.teardown(state.currentView);
+      } catch (err) {
+        reportError(err, 'Error cerrando respaldo de fotos');
+      }
+    }
     activeModule = nextModule || null;
+    lastRenderedView = state.currentView;
 
     if (mainContainer) {
       const nextMainClass = viewDef.mainClass || '';
@@ -2056,13 +2122,33 @@
 
   function hasActiveModuleUnsavedChanges() {
     const mod = resolveModuleForView(state.currentView);
-    return Boolean(mod && typeof mod.hasUnsavedChanges === 'function' && mod.hasUnsavedChanges());
+    if (mod && typeof mod.hasUnsavedChanges === 'function' && mod.hasUnsavedChanges()) {
+      return true;
+    }
+    const fotosBackupMod = window.CG_FOTOS_BACKUP;
+    if (
+      isFotosBackupHostView(state.currentView) &&
+      fotosBackupMod &&
+      typeof fotosBackupMod.hasUnsavedChanges === 'function' &&
+      fotosBackupMod.hasUnsavedChanges()
+    ) {
+      return true;
+    }
+    return false;
   }
 
   function discardModuleUnsavedChanges(viewId) {
     const mod = resolveModuleForView(viewId);
     if (mod && typeof mod.discardUnsavedChanges === 'function') {
       mod.discardUnsavedChanges();
+    }
+    const fotosBackupMod = window.CG_FOTOS_BACKUP;
+    if (
+      isFotosBackupHostView(viewId) &&
+      fotosBackupMod &&
+      typeof fotosBackupMod.discardUnsavedChanges === 'function'
+    ) {
+      fotosBackupMod.discardUnsavedChanges();
     }
   }
 
@@ -2501,13 +2587,15 @@
         const shouldCollapse = Boolean(options.collapseToBase && viewId === 'inicio-alertas');
         const leavingView = state.currentView;
 
+        const confirmCopy = getActiveLeaveConfirmOptions();
         openConfirmModal({
           pushHistory: true,
           reuseCurrentOverlaySlot: hadDrawerOverlayHistory,
           unwindBeforeLeave: !shouldCollapse,
-          message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
-          stayLabel: 'Seguir editando',
-          leaveLabel: 'Salir sin guardar',
+          title: confirmCopy.title,
+          message: confirmCopy.message,
+          stayLabel: confirmCopy.stayLabel,
+          leaveLabel: confirmCopy.leaveLabel,
           onStay: () => {
             if (typeof options.onCancel === 'function') {
               options.onCancel();
@@ -2778,14 +2866,16 @@
         historySteps = formDepth;
         historyTrail[formDepth] = { view: currentView, params: formParams };
       }
+      const confirmCopy = getActiveLeaveConfirmOptions();
       openConfirmModal({
         pushHistory: false,
         repushOnPop: true,
         repushState: formState,
         repushHash: formHash,
-        message: 'Tienes cambios sin guardar. ¿Quieres salir y descartarlos?',
-        stayLabel: 'Seguir editando',
-        leaveLabel: 'Salir sin guardar',
+        title: confirmCopy.title,
+        message: confirmCopy.message,
+        stayLabel: confirmCopy.stayLabel,
+        leaveLabel: confirmCopy.leaveLabel,
         onLeave: () => {
           discardModuleUnsavedChanges(currentView);
           history.back();
@@ -3192,6 +3282,9 @@
           mod.init(hostApi);
         }
       });
+      if (window.CG_FOTOS_BACKUP && typeof window.CG_FOTOS_BACKUP.init === 'function') {
+        window.CG_FOTOS_BACKUP.init(hostApi);
+      }
 
       await DB.openDB();
       for (let i = 0; i < registeredModules.length; i += 1) {
