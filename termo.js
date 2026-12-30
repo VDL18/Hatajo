@@ -76,6 +76,7 @@
   const RECARGAS_PREVIEW_LIMIT = 8;
   const COMPRAS_PREVIEW_LIMIT = 6;
   const TERMO_PANEL_OVERLAY_TYPE = 'termo-panel';
+  const TERMO_FORMS_SELECTOR = '#form-termo-lote, #form-termo-movimiento, #form-termo-edit-entrada, #form-termo-recarga, #form-termo-nitrogeno, #form-termo-config';
 
   /* ========================================================================
      Estado Interno y Puente con app.js
@@ -102,6 +103,9 @@
 
   const state = {
     loaded: false,
+    viewSession: 0,
+    focusTimer: null,
+    panelInstanceId: 0,
     lotes: [],
     allLotesById: new Map(),
     movimientos: [],
@@ -321,6 +325,25 @@
     return '$' + formatThousandsCOP(num);
   }
 
+  function parseStrictNonNegativeInt(raw) {
+    if (typeof raw === 'number') {
+      if (!Number.isSafeInteger(raw) || raw < 0) return null;
+      return raw;
+    }
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    if (!Number.isSafeInteger(num) || num < 0) return null;
+    return num;
+  }
+
+  function parseStrictPositiveInt(raw) {
+    const val = parseStrictNonNegativeInt(raw);
+    if (val === null || val <= 0) return null;
+    return val;
+  }
+
   function validateLitrosInput(raw) {
     if (raw === null || typeof raw === 'undefined') {
       return { valid: false, value: null, error: 'Ingrese los litros de nitrógeno recargados.' };
@@ -330,10 +353,14 @@
       if (!Number.isFinite(raw) || raw <= 0) {
         return { valid: false, value: null, error: 'Los litros deben ser mayores que 0.' };
       }
-      if (raw > MAX_LITROS_RECARGA) {
+      const rounded = round2(raw);
+      if (!Number.isFinite(rounded) || rounded <= 0) {
+        return { valid: false, value: null, error: 'Los litros deben ser mayores que 0.' };
+      }
+      if (raw > MAX_LITROS_RECARGA || rounded > MAX_LITROS_RECARGA) {
         return { valid: false, value: null, error: `Los litros no pueden superar ${MAX_LITROS_RECARGA} L por llenada.` };
       }
-      return { valid: true, value: round2(raw), error: '' };
+      return { valid: true, value: rounded, error: '' };
     }
 
     if (typeof raw !== 'string') {
@@ -353,12 +380,16 @@
     if (!Number.isFinite(num) || num <= 0) {
       return { valid: false, value: null, error: 'Los litros deben ser mayores que 0.' };
     }
+    const rounded = round2(num);
+    if (!Number.isFinite(rounded) || rounded <= 0) {
+      return { valid: false, value: null, error: 'Los litros deben ser mayores que 0.' };
+    }
 
-    if (num > MAX_LITROS_RECARGA) {
+    if (num > MAX_LITROS_RECARGA || rounded > MAX_LITROS_RECARGA) {
       return { valid: false, value: null, error: `Los litros no pueden superar ${MAX_LITROS_RECARGA} L por llenada.` };
     }
 
-    return { valid: true, value: round2(num), error: '' };
+    return { valid: true, value: rounded, error: '' };
   }
 
   function formatLitros(val) {
@@ -825,6 +856,14 @@
     let pricedEntriesCount = 0;
     let unpricedEntriesCount = 0;
 
+    const refLotePrice = getLoteRefPriceCOP(lote);
+    const rawInicial = lote ? Number(lote.cantidad_inicial) : 0;
+    const inicial = Number.isFinite(rawInicial) ? Math.trunc(rawInicial) : 0;
+    if (inicial > 0 && refLotePrice !== null) {
+      pricedStraws += inicial;
+      pricedCost += inicial * refLotePrice;
+    }
+
     if (lote && lote.id && Array.isArray(movimientos)) {
       for (let i = 0; i < movimientos.length; i += 1) {
         const m = movimientos[i];
@@ -850,14 +889,13 @@
       return {
         unitPriceExact,
         unitPriceCOP: Math.round(unitPriceExact),
-        source: 'movimientos',
+        source: pricedEntriesCount > 0 ? 'movimientos' : 'lote',
         pricedStraws,
         pricedEntriesCount,
         unpricedEntriesCount
       };
     }
 
-    const refLotePrice = getLoteRefPriceCOP(lote);
     if (refLotePrice !== null) {
       return {
         unitPriceExact: refLotePrice,
@@ -993,6 +1031,7 @@
     // 1. Nitrógeno en el periodo (solo tipo: 'recarga_nitrogeno')
     let llenadasCount = 0;
     let totalLitrosRaw = 0;
+    let litrosConPrecioRaw = 0;
     let totalCostoNitroCOP = 0;
     for (let i = 0; i < activeRecargas.length; i += 1) {
       const r = activeRecargas[i];
@@ -1003,12 +1042,14 @@
       totalLitrosRaw += litrosCheck.value;
       const recTotal = computeRecargaTotalCOP(r);
       if (recTotal !== null) {
+        litrosConPrecioRaw += litrosCheck.value;
         totalCostoNitroCOP += recTotal;
       }
     }
     const totalLitros = round2(totalLitrosRaw);
-    const precioPromedioLitroExact = (llenadasCount > 0 && totalLitros > 0 && totalCostoNitroCOP > 0)
-      ? (totalCostoNitroCOP / totalLitros)
+    const litrosConPrecio = round2(litrosConPrecioRaw);
+    const precioPromedioLitroExact = (litrosConPrecio > 0 && totalCostoNitroCOP > 0)
+      ? (totalCostoNitroCOP / litrosConPrecio)
       : null;
 
     // 2. Pajillas compradas / entradas en el periodo
@@ -1070,6 +1111,7 @@
       nitrogeno: {
         llenadasCount,
         totalLitros,
+        litrosConPrecio,
         totalCostoCOP: Math.round(totalCostoNitroCOP),
         precioPromedioLitroExact,
         precioPromedioLitroCOP: precioPromedioLitroExact !== null ? Math.round(precioPromedioLitroExact) : null
@@ -1157,9 +1199,65 @@
      Borradores de Formularios y Detección de Cambios sin Guardar
      ======================================================================== */
 
+  function getLoteInitialQuantity(lote) {
+    if (!lote || typeof lote !== 'object') return 0;
+    const raw = Number(lote.cantidad_inicial);
+    return Number.isFinite(raw) ? Math.trunc(raw) : 0;
+  }
+
+  function getActiveFormId(panel) {
+    const map = {
+      'lote-form': 'form-termo-lote',
+      'mov-form': 'form-termo-movimiento',
+      'nitro-form': 'form-termo-nitrogeno',
+      'recarga-form': 'form-termo-recarga',
+      'edit-entrada-form': 'form-termo-edit-entrada',
+      'config-form': 'form-termo-config'
+    };
+    return map[panel] || '';
+  }
+
+  function getActiveFormElement(rootEl) {
+    const formId = getActiveFormId(state.activePanel);
+    if (!formId) return null;
+    if (rootEl && typeof rootEl.querySelector === 'function') {
+      const scoped = rootEl.querySelector(`#${formId}`);
+      if (scoped) return scoped;
+    }
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const byDoc = document.getElementById(formId);
+      if (byDoc) return byDoc;
+    }
+    if (boundContainerEl && typeof boundContainerEl.querySelector === 'function') {
+      return boundContainerEl.querySelector(`#${formId}`);
+    }
+    return null;
+  }
+
+  function getActiveLoteCardPanelLoteId() {
+    if (state.activePanel === 'mov-form') {
+      return state.movLoteId || null;
+    }
+    if (state.activePanel === 'edit-entrada-form' && state.editEntradaContext === 'lote') {
+      const mov = state.editingMovId
+        ? state.movimientos.find((m) => m.id === state.editingMovId && m.subtipo === 'entrada') || null
+        : null;
+      return mov && mov.lote_id ? mov.lote_id : null;
+    }
+    return null;
+  }
+
+  function clearFocusTimer() {
+    if (state.focusTimer !== null) {
+      clearTimeout(state.focusTimer);
+      state.focusTimer = null;
+    }
+  }
+
   function createLoteDraft(existingLote = null) {
     if (existingLote) {
       const refPrice = getLoteRefPriceCOP(existingLote);
+      const initQty = getLoteInitialQuantity(existingLote);
       return {
         toro_nombre: String(existingLote.toro_nombre || ''),
         toro_codigo: String(existingLote.toro_codigo || ''),
@@ -1167,7 +1265,7 @@
         tipo_semen: TIPOS_SEMEN.includes(existingLote.tipo_semen) ? existingLote.tipo_semen : TIPOS_SEMEN[0],
         canastilla: String(CANASTILLAS.includes(Number(existingLote.canastilla)) ? Number(existingLote.canastilla) : 1),
         baston_gobleta: String(existingLote.baston_gobleta || ''),
-        cantidad_inicial: String(Number.isFinite(Number(existingLote.cantidad_inicial)) ? Math.trunc(Number(existingLote.cantidad_inicial)) : 0),
+        cantidad_inicial: String(initQty > 0 ? initQty : 0),
         fecha: '',
         proveedor: String(existingLote.proveedor || ''),
         precio_unitario_cop: refPrice !== null ? String(refPrice) : '',
@@ -1260,16 +1358,26 @@
     return JSON.stringify({ panel, draft });
   }
 
-  function syncDraftFromDOM() {
-    if (!state.activePanel || !state.formDraft || typeof document === 'undefined') return;
+  function syncDraftFromDOM(rootEl) {
+    if (!state.activePanel || !state.formDraft) return;
+    const form = getActiveFormElement(rootEl);
+    if (!form) return;
+
+    const domInst = typeof form.getAttribute === 'function' ? form.getAttribute('data-panel-instance') : null;
+    if (domInst !== null && domInst !== '' && domInst !== String(state.panelInstanceId)) {
+      return;
+    }
+
+    const val = (id) => {
+      const el = form.querySelector(`#${id}`);
+      return el ? el.value : '';
+    };
 
     if (state.activePanel === 'lote-form') {
-      const form = document.getElementById('form-termo-lote');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
+      const initEl = form.querySelector('#termo-lote-cantidad-inicial');
+      const prevInit = (state.formDraft && typeof state.formDraft.cantidad_inicial !== 'undefined')
+        ? state.formDraft.cantidad_inicial
+        : '0';
       state.formDraft = {
         toro_nombre: val('termo-lote-toro'),
         toro_codigo: val('termo-lote-codigo'),
@@ -1277,7 +1385,7 @@
         tipo_semen: val('termo-lote-tipo-semen') || TIPOS_SEMEN[0],
         canastilla: val('termo-lote-canastilla') || '1',
         baston_gobleta: val('termo-lote-baston'),
-        cantidad_inicial: val('termo-lote-cantidad-inicial'),
+        cantidad_inicial: initEl ? initEl.value : prevInit,
         fecha: state.editingLoteId ? '' : val('termo-lote-fecha'),
         proveedor: val('termo-lote-proveedor'),
         precio_unitario_cop: val('termo-lote-costo'),
@@ -1287,12 +1395,6 @@
     }
 
     if (state.activePanel === 'mov-form') {
-      const form = document.getElementById('form-termo-movimiento');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
       const opRadio = form.querySelector('input[name="termo_mov_operacion"]:checked');
       state.formDraft = {
         operacion: opRadio ? opRadio.value : (state.formDraft.operacion || 'merma'),
@@ -1306,12 +1408,6 @@
     }
 
     if (state.activePanel === 'nitro-form') {
-      const form = document.getElementById('form-termo-nitrogeno');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
       state.formDraft = {
         fecha: val('termo-nitro-fecha'),
         nivel_cm: val('termo-nitro-nivel'),
@@ -1322,12 +1418,6 @@
     }
 
     if (state.activePanel === 'recarga-form') {
-      const form = document.getElementById('form-termo-recarga');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
       state.formDraft = {
         fecha: val('termo-recarga-fecha'),
         litros: val('termo-recarga-litros'),
@@ -1339,12 +1429,6 @@
     }
 
     if (state.activePanel === 'edit-entrada-form') {
-      const form = document.getElementById('form-termo-edit-entrada');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
       state.formDraft = {
         fecha: val('termo-edit-entrada-fecha'),
         precio_unitario_cop: val('termo-edit-entrada-precio'),
@@ -1355,12 +1439,6 @@
     }
 
     if (state.activePanel === 'config-form') {
-      const form = document.getElementById('form-termo-config');
-      if (!form) return;
-      const val = (id) => {
-        const el = form.querySelector(`#${id}`);
-        return el ? el.value : '';
-      };
       state.formDraft = {
         nitrogeno_min_cm: val('termo-cfg-min-cm'),
         nitrogeno_dias_medicion: val('termo-cfg-dias-med'),
@@ -1373,6 +1451,16 @@
   function hasUnsavedChanges() {
     if (!state.activePanel || !state.formDraft) return false;
     syncDraftFromDOM();
+    const form = getActiveFormElement();
+    if (form && typeof form.querySelectorAll === 'function') {
+      const numInputs = form.querySelectorAll('input[type="number"]');
+      for (let i = 0; i < numInputs.length; i += 1) {
+        const el = numInputs[i];
+        if (el && el.validity && el.validity.badInput) {
+          return true;
+        }
+      }
+    }
     return buildDraftSnapshot(state.activePanel, state.formDraft) !== state.formInitialSnapshot;
   }
 
@@ -1413,6 +1501,7 @@
   }
 
   function closeActivePanel(options = {}) {
+    clearFocusTimer();
     discardUnsavedChanges();
     if (!(options && options.fromPopState) && typeof host.notifyOverlayClosed === 'function') {
       host.notifyOverlayClosed(TERMO_PANEL_OVERLAY_TYPE, {
@@ -1427,6 +1516,7 @@
   function handleOverlayClose(options = {}) {
     if (!state.activePanel) return true;
     if (options && options.silent) {
+      clearFocusTimer();
       discardUnsavedChanges();
       return true;
     }
@@ -1459,7 +1549,9 @@
   }
 
   function openPanel(panel, options = {}) {
+    clearFocusTimer();
     discardUnsavedChanges();
+    state.panelInstanceId += 1;
     state.termoNotice = '';
     state.nitroNotice = '';
     state.recargaNotice = '';
@@ -1517,8 +1609,13 @@
   }
 
   function focusActivePanelFirstInput() {
+    clearFocusTimer();
     if (typeof document === 'undefined' || !state.activePanel) return;
-    setTimeout(() => {
+    const session = state.viewSession;
+    const targetPanel = state.activePanel;
+    state.focusTimer = setTimeout(() => {
+      state.focusTimer = null;
+      if (session !== state.viewSession || state.activePanel !== targetPanel) return;
       const focusMap = {
         'lote-form': 'termo-lote-toro',
         'mov-form': 'termo-mov-cantidad',
@@ -1527,7 +1624,7 @@
         'edit-entrada-form': 'termo-edit-entrada-precio',
         'config-form': 'termo-cfg-min-cm'
       };
-      const el = document.getElementById(focusMap[state.activePanel] || '');
+      const el = document.getElementById(focusMap[targetPanel] || '');
       if (el && typeof el.focus === 'function') {
         el.focus();
       }
@@ -1556,7 +1653,7 @@
     const isRecarga = Boolean(state.nitroEsRecarga);
     const todayISO = getTodayLocalISO();
     return `
-      <form id="form-termo-nitrogeno" class="inline-panel termo-form-panel" novalidate>
+      <form id="form-termo-nitrogeno" class="inline-panel termo-form-panel" data-panel-instance="${state.panelInstanceId}" novalidate>
         <h3 class="inline-panel__title">${isRecarga ? 'Registrar recarga de nitrógeno' : 'Medir nivel con regla'}</h3>
         <p class="form-hint">
           ${isRecarga
@@ -1619,7 +1716,7 @@
   function renderConfigFormHTML() {
     const draft = state.formDraft || createConfigDraft();
     return `
-      <form id="form-termo-config" class="inline-panel termo-form-panel" novalidate>
+      <form id="form-termo-config" class="inline-panel termo-form-panel" data-panel-instance="${state.panelInstanceId}" novalidate>
         <h3 class="inline-panel__title">Ajustes de termo y alertas</h3>
         <p class="form-hint">Estos umbrales se sincronizan en los respaldos junto con los datos de la finca.</p>
 
@@ -1644,12 +1741,11 @@
           <div class="form-field">
             <label class="form-label" for="termo-cfg-dias-med">Días entre mediciones</label>
             <input
-              type="number"
+              type="text"
               id="termo-cfg-dias-med"
               class="form-input"
               inputmode="numeric"
-              step="1"
-              min="1"
+              autocomplete="off"
               value="${esc(draft.nitrogeno_dias_medicion)}"
               required
             >
@@ -1670,12 +1766,11 @@
           <div class="form-field">
             <label class="form-label" for="termo-cfg-stock-bajo">Umbral de stock bajo (pajillas)</label>
             <input
-              type="number"
+              type="text"
               id="termo-cfg-stock-bajo"
               class="form-input"
               inputmode="numeric"
-              step="1"
-              min="0"
+              autocomplete="off"
               value="${esc(draft.stock_bajo_umbral)}"
               required
             >
@@ -2055,7 +2150,7 @@
       : (preview.isOk ? 'termo-cost-preview termo-cost-preview--ok' : 'termo-cost-preview');
 
     return `
-      <form id="form-termo-recarga" class="inline-panel termo-form-panel" novalidate>
+      <form id="form-termo-recarga" class="inline-panel termo-form-panel" data-panel-instance="${state.panelInstanceId}" novalidate>
         <h3 class="inline-panel__title">${isEditing ? 'Editar llenada de nitrógeno' : 'Registrar llenada de nitrógeno'}</h3>
         <p class="form-hint">Registro independiente de compras en litros y COP; no altera las mediciones con regla en cm.</p>
 
@@ -2233,9 +2328,25 @@
     `;
   }
 
-  function buildCompraSubtotalPreview(qtyRaw, precioRaw, emptyLabel) {
+  function buildCompraSubtotalPreview(qtyRaw, precioRaw, emptyLabel, options) {
+    const allowZero = Boolean(options && options.allowZero);
     const qtyClean = String(qtyRaw === null || typeof qtyRaw === 'undefined' ? '' : qtyRaw).trim();
     const precioClean = String(precioRaw === null || typeof precioRaw === 'undefined' ? '' : precioRaw).trim();
+
+    let qty = null;
+    if (qtyClean !== '') {
+      qty = allowZero ? parseStrictNonNegativeInt(qtyClean) : parseStrictPositiveInt(qtyClean);
+      if (qty === null) {
+        return {
+          text: allowZero
+            ? 'La cantidad debe ser un entero mayor o igual a 0.'
+            : 'La cantidad debe ser un entero positivo mayor que 0.',
+          isError: true,
+          isOk: false
+        };
+      }
+    }
+
     if (!precioClean) {
       return { text: emptyLabel || 'Precio: Sin precio (opcional).', isError: false, isOk: false };
     }
@@ -2243,14 +2354,20 @@
     if (!priceCheck.valid) {
       return { text: priceCheck.error, isError: true, isOk: false };
     }
-    if (!/^\d+$/.test(qtyClean) || parseInt(qtyClean, 10) <= 0) {
+    if (qty === null) {
       return {
         text: `Precio unitario: ${formatCOP(priceCheck.value)} COP.`,
         isError: false,
-        isOk: true
+        isOk: false
       };
     }
-    const qty = parseInt(qtyClean, 10);
+    if (allowZero && qty === 0) {
+      return {
+        text: `Precio de referencia: ${formatCOP(priceCheck.value)} COP (sin entrada inicial).`,
+        isError: false,
+        isOk: false
+      };
+    }
     const total = Math.round(qty * priceCheck.value);
     return {
       text: `Subtotal compra: ${qty} × ${formatCOP(priceCheck.value)} = ${formatCOPTotal(total)} COP`,
@@ -2274,7 +2391,7 @@
       : (preview.isOk ? 'termo-cost-preview termo-cost-preview--ok' : 'termo-cost-preview');
 
     return `
-      <form id="form-termo-edit-entrada" class="inline-panel termo-form-panel" data-mov-id="${esc(mov.id)}" novalidate>
+      <form id="form-termo-edit-entrada" class="inline-panel termo-form-panel" data-panel-instance="${state.panelInstanceId}" data-mov-id="${esc(mov.id)}" novalidate>
         <h4 class="inline-panel__title">Editar entrada — ${esc(lote ? lote.toro_nombre : 'Lote')} (+${qty} ${qty === 1 ? 'pajilla' : 'pajillas'})</h4>
 
         ${state.formError
@@ -2429,6 +2546,12 @@
   function renderLoteFormHTML() {
     const draft = state.formDraft || createLoteDraft(null);
     const isEditing = Boolean(state.editingLoteId);
+    const existingLote = isEditing
+      ? (state.lotes.find((l) => l.id === state.editingLoteId) || null)
+      : null;
+    const existingInit = getLoteInitialQuantity(existingLote);
+    const isLegacyBaseEditable = isEditing && existingLote !== null && existingInit > 0;
+    const currentStock = existingLote ? calculateLoteStock(existingLote, state.movimientos) : 0;
     const todayISO = getTodayLocalISO();
     const tipoOptions = TIPOS_SEMEN.map((t) => (
       `<option value="${esc(t)}"${draft.tipo_semen === t ? ' selected' : ''}>${esc(t)}</option>`
@@ -2438,16 +2561,22 @@
     )).join('');
     const razaSuggestions = BREED_SUGGESTIONS.map((r) => `<option value="${esc(r)}"></option>`).join('');
     const compraPreview = !isEditing
-      ? buildCompraSubtotalPreview(draft.cantidad_inicial, draft.precio_unitario_cop, 'Sin precio (dejar vacío si no aplica).')
+      ? buildCompraSubtotalPreview(
+        draft.cantidad_inicial,
+        draft.precio_unitario_cop,
+        'Sin precio (dejar vacío si no aplica).',
+        { allowZero: true }
+      )
       : null;
     const compraPreviewCls = compraPreview
       ? (compraPreview.isError
         ? 'termo-cost-preview termo-cost-preview--error'
         : (compraPreview.isOk ? 'termo-cost-preview termo-cost-preview--ok' : 'termo-cost-preview'))
       : '';
+    const stockUnit = Math.abs(currentStock) === 1 ? 'pajilla' : 'pajillas';
 
     return `
-      <form id="form-termo-lote" class="field-card field-card--highlight termo-form-card" novalidate>
+      <form id="form-termo-lote" class="field-card field-card--highlight termo-form-card" data-panel-instance="${state.panelInstanceId}" novalidate>
         <div class="field-card__header">
           <div>
             <h3 class="field-card__title">${isEditing ? 'Editar lote de pajillas' : 'Nuevo lote de pajillas'}</h3>
@@ -2515,21 +2644,32 @@
               value="${esc(draft.baston_gobleta)}"
             >
           </div>
+          ${(!isEditing || isLegacyBaseEditable) ? `
+            <div class="form-field">
+              <label class="form-label" for="termo-lote-cantidad-inicial">Cantidad inicial *</label>
+              <input
+                type="text"
+                id="termo-lote-cantidad-inicial"
+                class="form-input"
+                inputmode="numeric"
+                autocomplete="off"
+                value="${esc(draft.cantidad_inicial)}"
+                required
+              >
+              ${isLegacyBaseEditable
+                ? '<p class="form-hint" style="margin:4px 0 0;">Stock base heredado de este lote. Las compras nuevas deben registrarse desde + Entrada.</p>'
+                : ''}
+            </div>
+          ` : `
+            <div class="form-field">
+              <span class="form-label">Stock del lote</span>
+              <p class="form-hint" id="termo-lote-stock-info" style="margin:4px 0 0;">
+                Stock actual: ${currentStock} ${stockUnit}. El stock de este lote se gestiona mediante movimientos (+ Entrada, Ajuste / Merma o historial).
+              </p>
+            </div>
+          `}
           <div class="form-field">
-            <label class="form-label" for="termo-lote-cantidad-inicial">Cantidad inicial *</label>
-            <input
-              type="number"
-              id="termo-lote-cantidad-inicial"
-              class="form-input"
-              inputmode="numeric"
-              step="1"
-              min="0"
-              value="${esc(draft.cantidad_inicial)}"
-              required
-            >
-          </div>
-          <div class="form-field">
-            <label class="form-label" for="termo-lote-costo">Precio por pajilla (COP, opcional)</label>
+            <label class="form-label" for="termo-lote-costo">${isEditing ? 'Precio de referencia del lote (COP, respaldo)' : 'Precio por pajilla (COP, opcional)'}</label>
             <input
               type="text"
               id="termo-lote-costo"
@@ -2539,6 +2679,9 @@
               placeholder="Ej. 85.000"
               value="${esc(draft.precio_unitario_cop)}"
             >
+            ${isEditing
+              ? '<p class="form-hint" id="termo-lote-costo-hint" style="margin:4px 0 0;">Precio de referencia del lote (respaldo). Si el lote ya tiene entradas con precio propio, la valorización usa el promedio ponderado de sus entradas (editables desde + Entrada o Historial de compras y entradas).</p>'
+              : ''}
           </div>
         </div>
 
@@ -2599,10 +2742,8 @@
   }
 
   function computeSignedFromMovDraft(draft) {
-    const raw = String(draft.cantidad || '').trim();
-    if (!raw || !/^\d+$/.test(raw)) return null;
-    const absQty = parseInt(raw, 10);
-    if (!Number.isFinite(absQty) || absQty <= 0) return null;
+    const absQty = parseStrictPositiveInt(draft && draft.cantidad);
+    if (absQty === null) return null;
     if (draft.operacion === 'entrada') {
       return { subtipo: 'entrada', signed: absQty };
     }
@@ -2616,8 +2757,12 @@
   }
 
   function buildMovPreviewText(currentStock, draft) {
+    const raw = String((draft && draft.cantidad) || '').trim();
     const parsed = computeSignedFromMovDraft(draft);
     if (!parsed) {
+      if (raw !== '') {
+        return { text: 'Ingrese una cantidad entera positiva mayor que 0.', isError: true };
+      }
       return { text: `Stock actual: ${currentStock} pajilla(s).`, isError: currentStock < 0 };
     }
     const check = validateLocalMovement(currentStock, parsed.subtipo, parsed.signed);
@@ -2647,7 +2792,7 @@
     ];
 
     return `
-      <form id="form-termo-movimiento" class="inline-panel termo-form-panel" data-lote-id="${esc(lote.id)}" novalidate>
+      <form id="form-termo-movimiento" class="inline-panel termo-form-panel" data-panel-instance="${state.panelInstanceId}" data-lote-id="${esc(lote.id)}" novalidate>
         <h4 class="inline-panel__title">${isEntrada ? 'Registrar entrada' : 'Ajuste / Merma'} — ${esc(lote.toro_nombre || 'Lote')}</h4>
 
         ${state.formError
@@ -2673,12 +2818,11 @@
           <div class="form-field">
             <label class="form-label" for="termo-mov-cantidad">Cantidad de pajillas *</label>
             <input
-              type="number"
+              type="text"
               id="termo-mov-cantidad"
               class="form-input"
               inputmode="numeric"
-              step="1"
-              min="1"
+              autocomplete="off"
               placeholder="Ej. 1"
               value="${esc(draft.cantidad)}"
               required
@@ -2831,8 +2975,12 @@
   function getFilteredLotes() {
     const q = normalizeSearchText(state.searchQuery);
     const canFilter = String(state.filterCanastilla || 'Todas');
+    const pinnedLoteId = getActiveLoteCardPanelLoteId();
 
     return state.lotes.filter((lote) => {
+      if (pinnedLoteId && lote.id === pinnedLoteId) {
+        return true;
+      }
       if (canFilter !== 'Todas' && String(lote.canastilla) !== canFilter) {
         return false;
       }
@@ -2853,7 +3001,12 @@
     const movs = getMovimientosForLote(lote.id);
     const stock = calculateLoteStock(lote, state.movimientos);
     const status = getLoteStockStatus(stock, cfg.stock_bajo_umbral);
-    const isHistoryOpen = state.expandedLoteHistoryIds.has(lote.id);
+    const isEditingInThisLote = (
+      state.activePanel === 'edit-entrada-form' &&
+      state.editEntradaContext === 'lote' &&
+      getActiveLoteCardPanelLoteId() === lote.id
+    );
+    const isHistoryOpen = state.expandedLoteHistoryIds.has(lote.id) || isEditingInThisLote;
     const isMovOpen = state.activePanel === 'mov-form' && state.movLoteId === lote.id;
     const isEntradaOpen = isMovOpen && state.formDraft && state.formDraft.operacion === 'entrada';
     const costInfo = computeLoteReferenceCost(lote, state.movimientos);
@@ -3111,13 +3264,28 @@
       return;
     }
 
-    const rawInit = String(d.cantidad_inicial || '').trim();
-    if (rawInit === '' || !/^\d+$/.test(rawInit)) {
-      state.formError = 'La cantidad inicial debe ser un entero mayor o igual a 0.';
+    const isEditing = Boolean(state.editingLoteId);
+    const existing = isEditing
+      ? (state.lotes.find((l) => l.id === state.editingLoteId) || null)
+      : null;
+    if (isEditing && !existing) {
+      state.formError = 'No se encontró el lote que intenta editar.';
       host.rerenderCurrentView(false);
       return;
     }
-    const cantidadInicial = parseInt(rawInit, 10);
+
+    const isLegacyBaseEditable = isEditing && getLoteInitialQuantity(existing) > 0;
+    let cantidadInicial = 0;
+
+    if (!isEditing || isLegacyBaseEditable) {
+      const parsedInit = parseStrictNonNegativeInt(d.cantidad_inicial);
+      if (parsedInit === null) {
+        state.formError = 'La cantidad inicial debe ser un entero mayor o igual a 0.';
+        host.rerenderCurrentView(false);
+        return;
+      }
+      cantidadInicial = parsedInit;
+    }
 
     const canastilla = parseInt(d.canastilla, 10);
     if (!CANASTILLAS.includes(canastilla)) {
@@ -3138,18 +3306,17 @@
     const precioUnitarioCOP = priceCheck.value;
     const proveedor = String(d.proveedor || '').trim();
 
-    const isEditing = Boolean(state.editingLoteId);
     const todayISO = getTodayLocalISO();
     let fechaIngreso = '';
 
-    if (isEditing) {
+    if (isLegacyBaseEditable) {
       const movSum = calculateMovimientosSum(state.editingLoteId, state.movimientos);
       if (cantidadInicial + movSum < 0) {
         state.formError = `Con los movimientos registrados (${movSum}), la cantidad inicial mínima es ${Math.abs(movSum)} para no dejar el lote negativo.`;
         host.rerenderCurrentView(false);
         return;
       }
-    } else if (cantidadInicial > 0) {
+    } else if (!isEditing && cantidadInicial > 0) {
       fechaIngreso = String(d.fecha || todayISO).trim();
       if (!parseLocalDateParts(fechaIngreso)) {
         state.formError = 'Ingrese una fecha de ingreso válida.';
@@ -3163,10 +3330,6 @@
       }
     }
 
-    const existing = isEditing
-      ? (state.lotes.find((l) => l.id === state.editingLoteId) || null)
-      : null;
-
     const record = {
       tipo: TIPO_LOTE,
       toro_nombre: toroNombre,
@@ -3175,7 +3338,7 @@
       tipo_semen: TIPOS_SEMEN.includes(d.tipo_semen) ? d.tipo_semen : TIPOS_SEMEN[0],
       canastilla,
       baston_gobleta: String(d.baston_gobleta || '').trim(),
-      cantidad_inicial: isEditing ? cantidadInicial : 0,
+      cantidad_inicial: isLegacyBaseEditable ? cantidadInicial : 0,
       proveedor,
       precio_unitario_cop: precioUnitarioCOP,
       costo_unitario: precioUnitarioCOP,
@@ -3192,6 +3355,7 @@
       record.id = DB.generateUUIDv4();
     }
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-lote', true);
@@ -3216,16 +3380,21 @@
       }
       await reloadFromDB();
       await host.refreshStats();
-      closeActivePanel({ rerender: false });
-      state.termoNotice = isEditing ? `Lote "${toroNombre}" actualizado.` : `Lote "${toroNombre}" registrado.`;
+      const noticeText = isEditing ? `Lote "${toroNombre}" actualizado.` : `Lote "${toroNombre}" registrado.`;
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast(state.termoNotice);
+      if (session === state.viewSession) {
+        closeActivePanel({ rerender: false });
+        state.termoNotice = noticeText;
+        host.rerenderCurrentView(false);
+        host.showToast(noticeText);
+      }
     } catch (err) {
       host.reportError(err, 'Error guardando lote de pajillas');
-      state.formError = (err && err.message) ? err.message : 'No se pudo guardar el lote de pajillas.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudo guardar el lote de pajillas.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-lote', false);
@@ -3301,6 +3470,7 @@
       record.proveedor = proveedor;
     }
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-mov', true);
@@ -3308,17 +3478,21 @@
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
-      state.expandedLoteHistoryIds.add(lote.id);
-      closeActivePanel({ rerender: false });
-      state.termoNotice = `Movimiento guardado (${parsed.signed > 0 ? '+' : ''}${parsed.signed}) en "${lote.toro_nombre}". Nuevo stock: ${check.resultingStock}.`;
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast(`Stock actualizado: ${check.resultingStock} pajilla(s).`);
+      if (session === state.viewSession) {
+        state.expandedLoteHistoryIds.add(lote.id);
+        closeActivePanel({ rerender: false });
+        state.termoNotice = `Movimiento guardado (${parsed.signed > 0 ? '+' : ''}${parsed.signed}) en "${lote.toro_nombre}". Nuevo stock: ${check.resultingStock}.`;
+        host.rerenderCurrentView(false);
+        host.showToast(`Stock actualizado: ${check.resultingStock} pajilla(s).`);
+      }
     } catch (err) {
       host.reportError(err, 'Error guardando movimiento de pajillas');
-      state.formError = (err && err.message) ? err.message : 'No se pudo guardar el movimiento.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudo guardar el movimiento.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-mov', false);
@@ -3377,6 +3551,7 @@
       updatedRecord.created_at = mov.created_at;
     }
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-edit-entrada', true);
@@ -3384,16 +3559,20 @@
       await DB.put('termo_semen', updatedRecord);
       await reloadFromDB();
       await host.refreshStats();
-      closeActivePanel({ rerender: false });
-      state.termoNotice = 'Entrada de pajillas actualizada.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast('Entrada actualizada.');
+      if (session === state.viewSession) {
+        closeActivePanel({ rerender: false });
+        state.termoNotice = 'Entrada de pajillas actualizada.';
+        host.rerenderCurrentView(false);
+        host.showToast('Entrada actualizada.');
+      }
     } catch (err) {
       host.reportError(err, 'Error actualizando entrada de pajillas');
-      state.formError = (err && err.message) ? err.message : 'No se pudo actualizar la entrada.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudo actualizar la entrada.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-edit-entrada', false);
@@ -3457,6 +3636,7 @@
       }
     }
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-recarga', true);
@@ -3464,18 +3644,23 @@
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
-      closeActivePanel({ rerender: false });
-      state.recargaNotice = isEditing
+      const noticeText = isEditing
         ? `Llenada actualizada: ${formatLitros(record.litros)} · ${formatCOPTotal(costoTotalCOP)}.`
         : `Llenada registrada: ${formatLitros(record.litros)} · ${formatCOPTotal(costoTotalCOP)}.`;
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast(state.recargaNotice);
+      if (session === state.viewSession) {
+        closeActivePanel({ rerender: false });
+        state.recargaNotice = noticeText;
+        host.rerenderCurrentView(false);
+        host.showToast(noticeText);
+      }
     } catch (err) {
       host.reportError(err, 'Error guardando llenada de nitrógeno');
-      state.formError = (err && err.message) ? err.message : 'No se pudo guardar la llenada de nitrógeno.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudo guardar la llenada de nitrógeno.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-recarga', false);
@@ -3515,6 +3700,7 @@
       deleted: false
     };
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-nitro', true);
@@ -3522,18 +3708,23 @@
       await DB.put('termo_semen', record);
       await reloadFromDB();
       await host.refreshStats();
-      closeActivePanel({ rerender: false });
-      state.nitroNotice = esRecarga
+      const noticeText = esRecarga
         ? `Recarga registrada: ${formatDecimal(record.nivel_cm, 1)} cm el ${formatDateDisplay(fecha)}.`
         : `Medición registrada: ${formatDecimal(record.nivel_cm, 1)} cm el ${formatDateDisplay(fecha)}.`;
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast(state.nitroNotice);
+      if (session === state.viewSession) {
+        closeActivePanel({ rerender: false });
+        state.nitroNotice = noticeText;
+        host.rerenderCurrentView(false);
+        host.showToast(noticeText);
+      }
     } catch (err) {
       host.reportError(err, 'Error guardando medición de nitrógeno');
-      state.formError = (err && err.message) ? err.message : 'No se pudo guardar la medición de nitrógeno.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudo guardar la medición de nitrógeno.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-nitro', false);
@@ -3545,31 +3736,32 @@
     syncDraftFromDOM();
     const d = state.formDraft;
     const minCm = Number(d.nitrogeno_min_cm);
-    const diasMed = Number(d.nitrogeno_dias_medicion);
+    const diasMed = parseStrictPositiveInt(d.nitrogeno_dias_medicion);
     const tasa = Number(d.nitrogeno_tasa_default_cm_dia);
-    const stockBajo = Number(d.stock_bajo_umbral);
+    const stockBajo = parseStrictNonNegativeInt(d.stock_bajo_umbral);
 
     if (String(d.nitrogeno_min_cm).trim() === '' || !Number.isFinite(minCm) || minCm < 0) {
       state.formError = 'El nivel mínimo debe ser un número mayor o igual a 0.';
       host.rerenderCurrentView(false);
       return;
     }
-    if (!Number.isFinite(diasMed) || !Number.isInteger(diasMed) || diasMed < 1) {
+    if (diasMed === null) {
       state.formError = 'Los días entre mediciones deben ser un entero mayor o igual a 1.';
       host.rerenderCurrentView(false);
       return;
     }
-    if (!Number.isFinite(tasa) || tasa <= 0) {
+    if (String(d.nitrogeno_tasa_default_cm_dia).trim() === '' || !Number.isFinite(tasa) || tasa <= 0) {
       state.formError = 'La tasa por defecto debe ser mayor que 0 cm/día.';
       host.rerenderCurrentView(false);
       return;
     }
-    if (String(d.stock_bajo_umbral).trim() === '' || !Number.isFinite(stockBajo) || !Number.isInteger(stockBajo) || stockBajo < 0) {
+    if (stockBajo === null) {
       state.formError = 'El umbral de stock bajo debe ser un entero mayor o igual a 0.';
       host.rerenderCurrentView(false);
       return;
     }
 
+    const session = state.viewSession;
     state.formError = '';
     state.isSaving = true;
     setSaveButtonDisabled('btn-save-termo-config', true);
@@ -3582,16 +3774,20 @@
       });
       await reloadFromDB();
       await host.refreshStats();
-      closeActivePanel({ rerender: false });
-      state.nitroNotice = 'Ajustes guardados localmente.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
-      host.showToast('Ajustes de termo guardados.');
+      if (session === state.viewSession) {
+        closeActivePanel({ rerender: false });
+        state.nitroNotice = 'Ajustes guardados localmente.';
+        host.rerenderCurrentView(false);
+        host.showToast('Ajustes de termo guardados.');
+      }
     } catch (err) {
       host.reportError(err, 'Error guardando ajustes de termo');
-      state.formError = (err && err.message) ? err.message : 'No se pudieron guardar los ajustes.';
       state.isSaving = false;
-      host.rerenderCurrentView(false);
+      if (session === state.viewSession) {
+        state.formError = (err && err.message) ? err.message : 'No se pudieron guardar los ajustes.';
+        host.rerenderCurrentView(false);
+      }
     } finally {
       state.isSaving = false;
       setSaveButtonDisabled('btn-save-termo-config', false);
@@ -3610,6 +3806,7 @@
     } else if (stock < 0) {
       stockPrefix = `Este lote tiene un saldo negativo de ${stock} ${unidad} pendiente de revisión. `;
     }
+    const session = state.viewSession;
     host.openConfirmModal({
       pushHistory: true,
       unwindBeforeLeave: true,
@@ -3624,15 +3821,19 @@
           await DB.softDelete('termo_semen', lote.id);
           await reloadFromDB();
           await host.refreshStats();
-          closeActivePanel({ rerender: false });
-          state.termoNotice = `Lote "${lote.toro_nombre}" eliminado.`;
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
-          host.showToast('Lote eliminado.');
+          if (session === state.viewSession) {
+            closeActivePanel({ rerender: false });
+            state.termoNotice = `Lote "${lote.toro_nombre}" eliminado.`;
+            host.rerenderCurrentView(false);
+            host.showToast('Lote eliminado.');
+          }
         } catch (err) {
           host.reportError(err, 'Error eliminando lote');
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
+          if (session === state.viewSession) {
+            host.rerenderCurrentView(false);
+          }
         } finally {
           state.isDeleting = false;
         }
@@ -3644,6 +3845,7 @@
     if (state.isDeleting || state.isSaving) return;
     const rec = state.nitrogeno.find((r) => r.id === nitroId);
     if (!rec) return;
+    const session = state.viewSession;
     host.openConfirmModal({
       pushHistory: true,
       unwindBeforeLeave: true,
@@ -3658,14 +3860,18 @@
           await DB.softDelete('termo_semen', rec.id);
           await reloadFromDB();
           await host.refreshStats();
-          state.nitroNotice = 'Registro de nitrógeno eliminado.';
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
-          host.showToast('Registro eliminado.');
+          if (session === state.viewSession) {
+            state.nitroNotice = 'Registro de nitrógeno eliminado.';
+            host.rerenderCurrentView(false);
+            host.showToast('Registro eliminado.');
+          }
         } catch (err) {
           host.reportError(err, 'Error eliminando medición de nitrógeno');
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
+          if (session === state.viewSession) {
+            host.rerenderCurrentView(false);
+          }
         } finally {
           state.isDeleting = false;
         }
@@ -3680,6 +3886,7 @@
     const litrosText = formatLitros(rec.litros);
     const totalCOP = computeRecargaTotalCOP(rec);
     const totalText = totalCOP !== null ? ` · ${formatCOP(totalCOP)}` : '';
+    const session = state.viewSession;
     host.openConfirmModal({
       pushHistory: true,
       unwindBeforeLeave: true,
@@ -3694,17 +3901,21 @@
           await DB.softDelete('termo_semen', rec.id);
           await reloadFromDB();
           await host.refreshStats();
-          if (state.activePanel === 'recarga-form' && state.editingRecargaId === rec.id) {
-            closeActivePanel({ rerender: false });
-          }
-          state.recargaNotice = 'Llenada de nitrógeno eliminada.';
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
-          host.showToast('Llenada eliminada.');
+          if (session === state.viewSession) {
+            if (state.activePanel === 'recarga-form' && state.editingRecargaId === rec.id) {
+              closeActivePanel({ rerender: false });
+            }
+            state.recargaNotice = 'Llenada de nitrógeno eliminada.';
+            host.rerenderCurrentView(false);
+            host.showToast('Llenada eliminada.');
+          }
         } catch (err) {
           host.reportError(err, 'Error eliminando llenada de nitrógeno');
           state.isDeleting = false;
-          host.rerenderCurrentView(false);
+          if (session === state.viewSession) {
+            host.rerenderCurrentView(false);
+          }
         } finally {
           state.isDeleting = false;
         }
@@ -3717,6 +3928,9 @@
      ======================================================================== */
 
   function updateLotesResultsInPlace() {
+    if (state.activePanel === 'mov-form' || (state.activePanel === 'edit-entrada-form' && state.editEntradaContext === 'lote')) {
+      syncDraftFromDOM(boundContainerEl);
+    }
     const wrap = document.getElementById('termo-lotes-results');
     if (wrap) {
       wrap.innerHTML = renderLotesResultsInner();
@@ -3732,10 +3946,10 @@
   }
 
   function updateMovPreviewInPlace() {
-    const form = document.getElementById('form-termo-movimiento');
+    syncDraftFromDOM();
+    const form = getActiveFormElement();
     const previewEl = document.getElementById('mov-stock-preview');
     if (!form || !previewEl) return;
-    syncDraftFromDOM();
     const loteId = state.movLoteId || form.getAttribute('data-lote-id') || '';
     const lote = state.lotes.find((l) => l.id === loteId);
     if (!lote) return;
@@ -3770,10 +3984,10 @@
   }
 
   function updateRecargaPreviewInPlace() {
-    const form = document.getElementById('form-termo-recarga');
+    syncDraftFromDOM();
+    const form = getActiveFormElement();
     const previewEl = document.getElementById('termo-recarga-total-preview');
     if (!form || !previewEl) return;
-    syncDraftFromDOM();
     const preview = buildRecargaPreview(state.formDraft);
     previewEl.textContent = preview.text;
     previewEl.classList.toggle('termo-cost-preview--error', preview.isError);
@@ -3781,15 +3995,16 @@
   }
 
   function updateLoteCompraPreviewInPlace() {
+    syncDraftFromDOM();
     if (state.editingLoteId) return;
-    const form = document.getElementById('form-termo-lote');
+    const form = getActiveFormElement();
     const previewEl = document.getElementById('lote-compra-preview');
     if (!form || !previewEl) return;
-    syncDraftFromDOM();
     const cp = buildCompraSubtotalPreview(
       state.formDraft.cantidad_inicial,
       state.formDraft.precio_unitario_cop,
-      'Sin precio (dejar vacío si no aplica).'
+      'Sin precio (dejar vacío si no aplica).',
+      { allowZero: true }
     );
     previewEl.textContent = cp.text;
     previewEl.classList.toggle('termo-cost-preview--error', cp.isError);
@@ -3797,10 +4012,10 @@
   }
 
   function updateEditEntradaPreviewInPlace() {
-    const form = document.getElementById('form-termo-edit-entrada');
+    syncDraftFromDOM();
+    const form = getActiveFormElement();
     const previewEl = document.getElementById('termo-edit-entrada-preview');
     if (!form || !previewEl) return;
-    syncDraftFromDOM();
     const mov = state.editingMovId
       ? state.movimientos.find((m) => m.id === state.editingMovId && m.subtipo === 'entrada') || null
       : null;
@@ -3816,8 +4031,26 @@
     previewEl.classList.toggle('termo-cost-preview--ok', cp.isOk);
   }
 
+  function syncFormFromEventTarget(formEl, containerEl) {
+    if (!formEl) return;
+    if (formEl.id === 'form-termo-movimiento') {
+      updateMovPreviewInPlace();
+    } else if (formEl.id === 'form-termo-recarga') {
+      updateRecargaPreviewInPlace();
+    } else if (formEl.id === 'form-termo-lote') {
+      updateLoteCompraPreviewInPlace();
+    } else if (formEl.id === 'form-termo-edit-entrada') {
+      updateEditEntradaPreviewInPlace();
+    } else if (formEl.id === 'form-termo-nitrogeno' || formEl.id === 'form-termo-config') {
+      syncDraftFromDOM(containerEl);
+    }
+  }
+
   function renderInto(containerEl) {
     if (!containerEl) return;
+    if (state.activePanel && state.formDraft) {
+      syncDraftFromDOM(containerEl);
+    }
     const todayISO = getTodayLocalISO();
     const analysis = analyzeNitrogeno(state.nitrogeno, state.reproConfig, todayISO);
     const summary = computeTermoSummary({
@@ -3838,6 +4071,9 @@
   function bindEvents(containerEl) {
     if (!containerEl) return;
     if (boundContainerEl === containerEl) return;
+    if (boundContainerEl === null) {
+      state.viewSession += 1;
+    }
     boundContainerEl = containerEl;
 
     containerEl.addEventListener('click', (e) => {
@@ -3845,6 +4081,7 @@
       if (periodBtn) {
         const nextPeriod = periodBtn.getAttribute('data-summary-period');
         if (nextPeriod === '90d' || nextPeriod === '365d' || nextPeriod === 'all') {
+          syncDraftFromDOM(containerEl);
           state.summaryPeriod = nextPeriod;
           host.rerenderCurrentView(false);
         }
@@ -3896,12 +4133,14 @@
       }
 
       if (e.target.closest('[data-toggle-recargas-all]')) {
+        syncDraftFromDOM(containerEl);
         state.recargasShowAll = !state.recargasShowAll;
         host.rerenderCurrentView(false);
         return;
       }
 
       if (e.target.closest('[data-toggle-compras-all]')) {
+        syncDraftFromDOM(containerEl);
         state.comprasShowAll = !state.comprasShowAll;
         host.rerenderCurrentView(false);
         return;
@@ -3928,6 +4167,7 @@
       }
 
       if (e.target.closest('#btn-toggle-nitro-history')) {
+        syncDraftFromDOM(containerEl);
         state.nitroHistoryOpen = !state.nitroHistoryOpen;
         host.rerenderCurrentView(false);
         return;
@@ -3965,7 +4205,20 @@
 
       const canBtn = e.target.closest('[data-filter-canastilla]');
       if (canBtn) {
-        state.filterCanastilla = canBtn.getAttribute('data-filter-canastilla') || 'Todas';
+        const nextCan = canBtn.getAttribute('data-filter-canastilla') || 'Todas';
+        const activeLoteId = getActiveLoteCardPanelLoteId();
+        if (activeLoteId && nextCan !== 'Todas') {
+          const activeLote = state.lotes.find((l) => l.id === activeLoteId) || null;
+          if (!activeLote || String(activeLote.canastilla) !== String(nextCan)) {
+            confirmDiscardIfDirty(() => {
+              state.filterCanastilla = nextCan;
+              closeActivePanel({ rerender: false });
+              updateLotesResultsInPlace();
+            });
+            return;
+          }
+        }
+        state.filterCanastilla = nextCan;
         updateLotesResultsInPlace();
         return;
       }
@@ -4024,8 +4277,21 @@
       if (histBtn) {
         const loteId = histBtn.getAttribute('data-toggle-lote-history');
         if (state.expandedLoteHistoryIds.has(loteId)) {
+          if (
+            state.activePanel === 'edit-entrada-form' &&
+            state.editEntradaContext === 'lote' &&
+            getActiveLoteCardPanelLoteId() === loteId
+          ) {
+            confirmDiscardIfDirty(() => {
+              state.expandedLoteHistoryIds.delete(loteId);
+              closeActivePanel();
+            });
+            return;
+          }
+          syncDraftFromDOM(containerEl);
           state.expandedLoteHistoryIds.delete(loteId);
         } else {
+          syncDraftFromDOM(containerEl);
           state.expandedLoteHistoryIds.add(loteId);
         }
         host.rerenderCurrentView(false);
@@ -4050,30 +4316,19 @@
         const clr = containerEl.querySelector('#btn-clear-termo-search');
         if (clr) clr.hidden = !state.searchQuery;
         if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-        searchDebounceTimer = setTimeout(updateLotesResultsInPlace, 60);
+        const session = state.viewSession;
+        searchDebounceTimer = setTimeout(() => {
+          searchDebounceTimer = null;
+          if (session !== state.viewSession) return;
+          updateLotesResultsInPlace();
+        }, 60);
         return;
       }
-      if (e.target.closest('#form-termo-movimiento')) {
-        updateMovPreviewInPlace();
-        return;
-      }
-      if (e.target.closest('#form-termo-recarga')) {
-        updateRecargaPreviewInPlace();
-        return;
-      }
-      if (e.target.closest('#form-termo-lote')) {
-        updateLoteCompraPreviewInPlace();
-        return;
-      }
-      if (e.target.closest('#form-termo-edit-entrada')) {
-        updateEditEntradaPreviewInPlace();
-      }
+      syncFormFromEventTarget(e.target.closest(TERMO_FORMS_SELECTOR), containerEl);
     });
 
     containerEl.addEventListener('change', (e) => {
-      if (e.target.closest('#form-termo-movimiento')) {
-        updateMovPreviewInPlace();
-      }
+      syncFormFromEventTarget(e.target.closest(TERMO_FORMS_SELECTOR), containerEl);
     });
 
     containerEl.addEventListener('submit', (e) => {
@@ -4106,6 +4361,8 @@
   }
 
   function teardown(_nextViewName) {
+    state.viewSession += 1;
+    clearFocusTimer();
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
@@ -4114,6 +4371,7 @@
   }
 
   function onBeforeEnter(_viewName, _params, _options) {
+    state.viewSession += 1;
     state.termoNotice = '';
     state.nitroNotice = '';
     state.recargaNotice = '';
@@ -4169,6 +4427,7 @@
     getLoteRefPriceCOP,
     getLastLoteUnitPriceCOP,
     computeLoteReferenceCost,
+    buildCompraSubtotalPreview,
     getStrawPurchaseHistory,
     computeTermoSummary
   });

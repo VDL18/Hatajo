@@ -3957,6 +3957,7 @@ select.form-input option,
 
 .termo-history-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
@@ -3977,7 +3978,7 @@ select.form-input option,
 
 .termo-history-item__main {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 170px;
 }
 
 .termo-history-item__top {

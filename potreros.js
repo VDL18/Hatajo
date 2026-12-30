@@ -106,6 +106,7 @@
   let activeOutletInput = null;
   let activeOutletSubmit = null;
   let searchDebounceTimer = null;
+  let exitFocusTimer = null;
   let activeLoadPromise = null;
 
   /* ========================================================================
@@ -986,7 +987,40 @@
     });
   }
 
+  function clearExitFocusTimer() {
+    if (exitFocusTimer) {
+      clearTimeout(exitFocusTimer);
+      exitFocusTimer = null;
+    }
+  }
+
+  function focusExitForm() {
+    clearExitFocusTimer();
+    if (typeof document === 'undefined') return;
+    const reqSession = state.viewSession;
+    const targetEstanciaId = state.exitingEstanciaId;
+    exitFocusTimer = setTimeout(() => {
+      exitFocusTimer = null;
+      if (!canRerenderCurrent(reqSession) || state.activePanel !== 'exit' || state.exitingEstanciaId !== targetEstanciaId) {
+        return;
+      }
+      const formEl = document.getElementById('potreros-exit-form');
+      if (formEl && typeof formEl.scrollIntoView === 'function') {
+        try {
+          formEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } catch (_err) {
+          formEl.scrollIntoView();
+        }
+      }
+      const focusTarget = document.getElementById('pot-exit-fecha') || document.getElementById('pot-exit-notas');
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus();
+      }
+    }, 30);
+  }
+
   function closePanelInternal() {
+    clearExitFocusTimer();
     state.activePanel = null;
     state.editingPotreroId = null;
     state.exitingEstanciaId = null;
@@ -2359,6 +2393,7 @@
   }
 
   function resetOutletListeners() {
+    clearExitFocusTimer();
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
@@ -2583,6 +2618,7 @@
         runWithDirtyGuard(() => {
           openExitPanel(estId);
           host.rerenderCurrentView(false);
+          focusExitForm();
         });
         return;
       }
@@ -2660,6 +2696,7 @@
 
   function teardown() {
     state.viewSession += 1;
+    clearExitFocusTimer();
     resetOutletListeners();
     state.activeView = null;
   }
